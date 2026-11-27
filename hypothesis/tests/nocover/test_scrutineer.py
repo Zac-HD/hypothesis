@@ -9,6 +9,7 @@
 # obtain one at https://mozilla.org/MPL/2.0/.
 
 import json
+import re
 import sys
 import sysconfig
 from collections import defaultdict
@@ -55,9 +56,52 @@ def test_reports_branch_in_test(x, y):
     if x > 10:
         raise (AssertionError if x % 2 else Exception)  # BUG
 """
+LOOP = """
+@given(st.lists(st.integers()))
+def test_reports_branch_in_loop(xs):
+    total = 0
+    for x in xs:
+        if x > 10:
+            raise AssertionError  # BUG
+        total += x
+"""
+EXCEPT = """
+@given(st.integers())
+def test_reports_exception_handler(x):
+    try:
+        1 // max(10 - x, 0)
+    except ZeroDivisionError:  # BUG
+        x += 1
+        raise AssertionError
+"""
+DISPATCH = """
+@given(st.integers())
+def test_reports_function_only_called_when_failing(x):
+    (fail if x > 10 else abs)(x)
+
+def fail(x):
+    raise AssertionError  # BUG
+"""
+DOWNSTREAM = """
+@given(st.integers())
+def test_reports_only_the_first_line(x):
+    if x > 10:
+        y = helper(x)  # BUG
+        raise AssertionError
+
+def helper(x):
+    for _ in range(3):
+        if x:
+            x += 1
+    return x
+"""
 FRAGMENTS = (
     pytest.param(TRIVIAL, id="trivial"),
     pytest.param(MULTIPLE_BUGS, id="multiple-bugs"),
+    pytest.param(LOOP, id="loop"),
+    pytest.param(EXCEPT, id="except"),
+    pytest.param(DISPATCH, id="dispatch"),
+    pytest.param(DOWNSTREAM, id="downstream"),
 )
 
 
@@ -99,6 +143,9 @@ def test_explanations(code, testdir):
     assert len(expected) == code.count(BUG_MARKER)
     for single, group in expected:
         assert single in pytest_stdout or group in pytest_stdout
+    # and we don't report anything else, e.g. lines downstream of the bug
+    reported = re.findall(r"^[ |E]*[^ ]+\.py:\d+$", pytest_stdout, flags=re.MULTILINE)
+    assert len(reported) == len(expected)
 
 
 @skipif_threading  # runpytest_inprocess is not thread safe
@@ -166,6 +213,30 @@ def test_report_sort(random):
     note(f"expected lines: {pretty.pretty(expected_lines)}")
 
     assert report_lines == expected_lines
+
+
+def branchy(xs):
+    for x in xs:
+        if x:
+            y = 1
+        else:
+            y = 2
+    return y
+
+
+def test_tracer_reports_each_way_to_reach_a_line():
+    with scrutineer.Tracer(should_trace=True) as tracer:
+        branchy([0, 1, 0, 1])
+    start = branchy.__code__.co_firstlineno
+    branches = {
+        (src[1] - start, dst[1] - start)
+        for src, dst in tracer.branches
+        if src is not None and src[0] == dst[0] == __file__
+    }
+    lines = {dst for _, dst in branches}
+    assert lines == {1, 2, 3, 5, 6}
+    # including where we'd already been to both the source and destination
+    assert {(1, 2), (2, 3), (2, 5), (1, 6)} <= branches
 
 
 def test_zipimported_stdlib_counts_as_stdlib(monkeypatch):

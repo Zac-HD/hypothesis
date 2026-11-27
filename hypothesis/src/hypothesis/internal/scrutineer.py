@@ -15,6 +15,8 @@ import subprocess
 import sys
 import sysconfig
 import types
+import weakref
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
 from enum import IntEnum
@@ -39,13 +41,41 @@ def should_trace_file(fname: str) -> bool:  # pragma: no cover
     return not (is_hypothesis_file(fname) or fname.startswith("<"))
 
 
+LineTable: TypeAlias = tuple[tuple[int, ...], tuple[int | None, ...]]
+_line_tables: dict[int, tuple[weakref.ref, LineTable]] = {}
+
+
+def _line_table(code: types.CodeType) -> LineTable:
+    """Return the offsets at which each run of instructions starts, and the
+    corresponding line numbers."""
+    # Hashing a code object is slow enough to matter here, so we cache on the id.
+    key = id(code)
+    if key not in _line_tables or _line_tables[key][0]() is not code:
+        starts, _, lines = zip(*code.co_lines(), strict=True)
+        ref = weakref.ref(code, lambda _: _line_tables.pop(key, None))
+        _line_tables[key] = (ref, (starts, lines))
+    return _line_tables[key][1]
+
+
 # where possible, we'll use 3.12's new sys.monitoring module for low-overhead
 # coverage instrumentation; on older python versions we'll use sys.settrace.
 # tool_id = 1 is designated for coverage, but we intentionally choose a
 # non-reserved tool id so we can co-exist with coverage tools.
 MONITORING_TOOL_ID = 3
 if hasattr(sys, "monitoring"):  # pragma: no branch  # always true on Python >= 3.12
-    MONITORING_EVENTS = {sys.monitoring.events.LINE: "trace_line"}
+    _events = sys.monitoring.events
+    MONITORING_EVENTS = {_events.PY_START: "trace_start", _events.LINE: "trace_line"}
+    # Disabling a BRANCH event turns off both directions, so on 3.12 and 3.13
+    # we can only do that after we've seen both of them.
+    if hasattr(_events, "BRANCH_LEFT"):
+        MONITORING_EVENTS[_events.BRANCH_LEFT] = "trace_branch"
+        MONITORING_EVENTS[_events.BRANCH_RIGHT] = "trace_branch"
+        DIRECTIONS_PER_BRANCH_EVENT = 1
+    else:  # pragma: no cover
+        MONITORING_EVENTS[_events.BRANCH] = "trace_branch"
+        DIRECTIONS_PER_BRANCH_EVENT = 2
+    # We watch every function call, and then trace only the code we care about.
+    LOCAL_EVENTS = sum(MONITORING_EVENTS) - _events.PY_START
 
 
 class Tracer:
@@ -53,6 +83,9 @@ class Tracer:
 
     __slots__ = (
         "_branches",
+        "_jumps",
+        "_lines",
+        "_previous_in_code",
         "_previous_location",
         "_should_trace",
         "_tried_and_failed_to_trace",
@@ -60,6 +93,13 @@ class Tracer:
 
     def __init__(self, *, should_trace: bool) -> None:
         self._branches: set[Branch] = set()
+        self._lines: set[Location] = set()
+        # Hashing a code object is far too slow to do in a monitoring callback,
+        # so we key on the id and rely on _previous_in_code to keep it alive.
+        # {id(code): (code, the last location we traced in that code object)}
+        self._previous_in_code: dict[int, tuple[types.CodeType, Location | None]] = {}
+        # {(id(code), source offset): destination offsets}
+        self._jumps: dict[tuple[int, int], set[int]] = {}
         self._previous_location: Location | None = None
         self._tried_and_failed_to_trace = False
         self._should_trace = should_trace and self.can_trace()
@@ -74,7 +114,20 @@ class Tracer:
 
     @property
     def branches(self) -> Trace:
-        return frozenset(self._branches)
+        branches = set(self._branches)
+        tables: dict[int, LineTable] = {}
+        for (code_id, source), destinations in self._jumps.items():
+            code, _ = self._previous_in_code[code_id]
+            if code_id not in tables:
+                tables[code_id] = _line_table(code)
+            starts, lines = tables[code_id]
+            fname = code.co_filename
+            src = lines[bisect_right(starts, source) - 1]
+            for destination in destinations:
+                dst = lines[bisect_right(starts, destination) - 1]
+                if src is not None and dst is not None:  # pragma: no branch
+                    branches.add(((fname, src), (fname, dst)))
+        return frozenset(branches)
 
     def trace(self, frame, event, arg):  # pragma: no cover  # only on Python < 3.12
         try:
@@ -89,20 +142,59 @@ class Tracer:
         except RecursionError:
             pass
 
+    # sys.monitoring callbacks do not fire for other monitoring tools, so
+    # coverage.py can't see the functions below.
+    #
+    # We return DISABLE so that each callback only fires once per location and
+    # test case, which is much faster but means that we only see each line the
+    # first time it runs.  The branches we record are therefore:
+    #
+    #   - from the caller, to the first line of each function
+    #   - from the line we previously saw for the first time in the same
+    #     function, which is usually but not always the line which ran before
+    #   - each jump, so that we know about every way to get to a line even if
+    #     we'd already seen it.
+
+    def trace_start(
+        self, code: types.CodeType, instruction_offset: int
+    ) -> object:  # pragma: no cover
+        if id(code) in self._previous_in_code:
+            return None
+        if not should_trace_file(code.co_filename):
+            return sys.monitoring.DISABLE
+        # Skip over frames in e.g. Hypothesis internals, which we don't trace.
+        frame = sys._getframe(1).f_back
+        while frame is not None and not should_trace_file(frame.f_code.co_filename):
+            frame = frame.f_back
+        # If the caller was already running when we started tracing, we haven't
+        # seen its line and the best we can do is the last line we did see.
+        caller = self._previous_location
+        if frame is not None and id(frame.f_code) in self._previous_in_code:
+            caller = (frame.f_code.co_filename, frame.f_lineno)
+        self._previous_in_code[id(code)] = (code, caller)
+        sys.monitoring.set_local_events(MONITORING_TOOL_ID, code, LOCAL_EVENTS)
+        return None
+
     def trace_line(
         self, code: types.CodeType, line_number: int
-    ) -> None:  # pragma: no cover
-        # sys.monitoring callbacks do not fire for other monitoring tools, so coverage.py
-        # can't see this function.
-        fname = code.co_filename
-        if not should_trace_file(fname):
-            # this function is only called on 3.12+, but we want to avoid an
-            # assertion to that effect for performance.
-            return sys.monitoring.DISABLE  # type: ignore
+    ) -> object:  # pragma: no cover
+        location = (code.co_filename, line_number)
+        # A line can have several instructions which fire this event
+        if location not in self._lines:
+            self._lines.add(location)
+            self._branches.add((self._previous_in_code[id(code)][1], location))
+            self._previous_in_code[id(code)] = (code, location)
+            self._previous_location = location
+        return sys.monitoring.DISABLE
 
-        current_location = (fname, line_number)
-        self._branches.add((self._previous_location, current_location))
-        self._previous_location = current_location
+    def trace_branch(
+        self, code: types.CodeType, source: int, destination: int
+    ) -> object:  # pragma: no cover
+        destinations = self._jumps.setdefault((id(code), source), set())
+        destinations.add(destination)
+        if len(destinations) < DIRECTIONS_PER_BRANCH_EVENT:
+            return None
+        return sys.monitoring.DISABLE
 
     def __enter__(self) -> "Self":
         self._tried_and_failed_to_trace = False
@@ -123,9 +215,9 @@ class Tracer:
             return self
 
         for event, callback_name in MONITORING_EVENTS.items():
-            sys.monitoring.set_events(MONITORING_TOOL_ID, event)
             callback = getattr(self, callback_name)
             sys.monitoring.register_callback(MONITORING_TOOL_ID, event, callback)
+        sys.monitoring.set_events(MONITORING_TOOL_ID, sys.monitoring.events.PY_START)
 
         return self
 
@@ -144,6 +236,10 @@ class Tracer:
         # These set_events and register_callback lines can be removed when we drop support
         # for 3.13. See https://github.com/python/cpython/issues/111963.
         sys.monitoring.set_events(MONITORING_TOOL_ID, 0)
+        # Clearing our local events also resets everything that we disabled,
+        # ready for the next test case.
+        for code, _ in self._previous_in_code.values():
+            sys.monitoring.set_local_events(MONITORING_TOOL_ID, code, 0)
         for event in MONITORING_EVENTS:
             sys.monitoring.register_callback(MONITORING_TOOL_ID, event, None)
 
