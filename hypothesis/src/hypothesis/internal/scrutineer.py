@@ -15,7 +15,6 @@ import subprocess
 import sys
 import sysconfig
 import types
-import weakref
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
@@ -42,19 +41,14 @@ def should_trace_file(fname: str) -> bool:  # pragma: no cover
 
 
 LineTable: TypeAlias = tuple[tuple[int, ...], tuple[int | None, ...]]
-_line_tables: dict[int, tuple[weakref.ref, LineTable]] = {}
 
 
+@lru_cache(maxsize=1024)
 def _line_table(code: types.CodeType) -> LineTable:
     """Return the offsets at which each run of instructions starts, and the
     corresponding line numbers."""
-    # Hashing a code object is slow enough to matter here, so we cache on the id.
-    key = id(code)
-    if key not in _line_tables or _line_tables[key][0]() is not code:
-        starts, _, lines = zip(*code.co_lines(), strict=True)
-        ref = weakref.ref(code, lambda _: _line_tables.pop(key, None))
-        _line_tables[key] = (ref, (starts, lines))
-    return _line_tables[key][1]
+    starts, _, lines = zip(*code.co_lines(), strict=True)
+    return starts, lines
 
 
 # where possible, we'll use 3.12's new sys.monitoring module for low-overhead
@@ -115,15 +109,18 @@ class Tracer:
     @property
     def branches(self) -> Trace:
         branches = set(self._branches)
+        # Hashing a code object is slow, so only look up each table once.
         tables: dict[int, LineTable] = {}
-        for (code_id, source), destinations in self._jumps.items():
+        # We might still be tracing, e.g. the callbacks of some other tool, so
+        # iterate over copies in case another jump is added while we're here.
+        for (code_id, source), destinations in tuple(self._jumps.items()):
             code, _ = self._previous_in_code[code_id]
             if code_id not in tables:
                 tables[code_id] = _line_table(code)
             starts, lines = tables[code_id]
             fname = code.co_filename
             src = lines[bisect_right(starts, source) - 1]
-            for destination in destinations:
+            for destination in tuple(destinations):
                 dst = lines[bisect_right(starts, destination) - 1]
                 if src is not None and dst is not None:  # pragma: no branch
                     branches.add(((fname, src), (fname, dst)))
