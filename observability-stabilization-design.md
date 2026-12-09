@@ -18,7 +18,8 @@ observability + graduate observability from experimental") and PR #4563
   `HYPOTHESIS_EXPERIMENTAL_OBSERVABILITY_NOCOVER`) and `OBSERVABILITY_CHOICES`
   (from `HYPOTHESIS_EXPERIMENTAL_OBSERVABILITY_CHOICES`).
 - File delivery: `HYPOTHESIS_EXPERIMENTAL_OBSERVABILITY` registers
-  `_deliver_to_file` at import time, and evicts week-old files at import time.
+  `_deliver_to_file` at import time; week-old files are evicted lazily, on the
+  first delivery in each process.
 - Backend integration: `PrimitiveProvider.add_observability_callback: ClassVar[bool]`
   opts the provider's `on_observation` method into the callback registry, wired
   up by `ConjectureRunner.observe_for_provider` via `with_observability_callback`.
@@ -222,14 +223,11 @@ class PrimitiveProvider(abc.ABC):
 
 - `deliver_to_file` is public (§2.1) and remains the default callback, writing
   `.hypothesis/observed/<date>_{testcases,info}.jsonl`.
-- Eviction of >week-old files moves from import time to once-per-process in
-  `ConjectureRunner.run()` (as in #4563) — import-time filesystem traffic on
-  every `import hypothesis` was always wrong, and this piece is mergeable
-  today with zero API implications.
-- The known multi-threaded contention on the single file lock is an explicitly
-  deferred follow-up (queue + background writer); not a blocker for
-  stabilization, but the docs should note that heavy multi-threaded use may
-  prefer a custom callback.
+- Eviction of >week-old files already happens lazily on master (once per
+  process, on first delivery), so nothing further is needed here.
+- Master's per-file queue (each caller enqueues, then drains the queue if no
+  other thread is writing) already keeps delivery cheap under contention
+  without a writer thread, so there is no outstanding follow-up.
 
 ### 2.6 Thread-safety
 
@@ -249,10 +247,8 @@ How this all behaves under multithreaded test execution:
   (e.g. on the default profile) can receive observations from many threads,
   its callbacks may be invoked concurrently; the documented contract is that
   callbacks are responsible for their own synchronization. `deliver_to_file`
-  honors this itself: a module-level lock serializes writes so each jsonl line
-  is atomic (established in step 1, before the callback becomes public).
-  The known contention cost under heavy threading is the deferred
-  queue+writer-thread follow-up.
+  honors this itself: master's per-file queue and writer lock keep each jsonl
+  line atomic without blocking the producing threads.
 - The legacy registry keeps its existing semantics until removal: per-thread
   registration plus the two-argument `all_threads=True` form.
 
@@ -315,9 +311,10 @@ releases); the public API appears only in step 4.
 
 **Step 1 — file-delivery cleanups** *(small, no API surface; Zac already
 suggested pulling this out)*
-Move stale-file eviction from import time into `ConjectureRunner.run()`
-(once-per-process flag). Drop the unused thread-id parameter from
-`_deliver_to_file` by registering it with a wrapper. Mergeable immediately.
+Superseded: master now evicts stale files lazily and delivers through a
+thread-safe per-file queue. The only remaining piece, dropping the unused
+thread-id parameter from `_deliver_to_file`, happens when it becomes public in
+step 4.
 
 **Step 2 — internal `ObservabilityConfig` + effective config on
 `ConjectureData`** *(behavior-preserving refactor)*
