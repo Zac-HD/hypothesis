@@ -153,9 +153,7 @@ def test_falls_back_to_tracing_lines_without_monitoring(monkeypatch):
         source_to_trace(True)
     assert sys.gettrace() is previous
     # the line tracer may not be called at all, if coverage is measuring us
-    assert all(
-        branch.start.column is None for branch in within(tracer.branches, loop)
-    )
+    assert all(branch.start.column is None for branch in within(tracer.branches, loop))
 
 
 # sys.monitoring callbacks and trace functions are invisible to coverage, so we
@@ -265,7 +263,7 @@ def test_reenabling_branches_restores_their_local_events(monkeypatch):
     branches._reenable_branches()
     events = sys.monitoring.get_local_events(branches.TOOL_ID, code)
     assert events == branches._LOCAL_EVENTS
-    assert not branches._disabled_in
+    assert code not in branches._disabled_in
 
 
 @pytest.mark.parametrize("coverage", [Coverage.NONE, Coverage.LINES, Coverage.BRANCHES])

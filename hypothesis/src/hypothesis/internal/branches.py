@@ -301,8 +301,7 @@ class BranchTracer:
         if not _install():
             self._enabled = False
             return self
-        if CAN_DISABLE_BRANCHES:
-            _reenable_branches()
+        _reenable_branches()
         self._outer = _collecting
         _collecting = self.branches
         return self

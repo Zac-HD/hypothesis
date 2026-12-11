@@ -21,7 +21,6 @@ from hypothesis._settings import local_settings
 from hypothesis.control import BuildContext
 from hypothesis.database import InMemoryExampleDatabase
 from hypothesis.extra.hypofuzz import provider
-from hypothesis.extra.hypofuzz.coverage import CoverageCollector
 from hypothesis.extra.hypofuzz.database import (
     ChoicesT,
     DatabaseEvent,
@@ -50,14 +49,6 @@ from tests.hypofuzz.strategies import nodes
 from tests.hypofuzz.test_database import observations
 
 
-class EmptyCoverageCollector(CoverageCollector):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-
-
 def _assert_priority(target: FuzzTarget, priorities: Sequence[QueuePriority]) -> None:
     expected = [
         priority for (priority, _choices, _extra_data) in target.provider._choices_queue
@@ -78,14 +69,6 @@ def _data(
     data = ConjectureData(
         random=random,
         provider=HypofuzzProvider,
-        # We're calling provider.per_test_case_manager
-        # in test cases, which works fine when running normally through pytest,
-        # but not when running through hypofuzz, since there is a sys.monitoring
-        # tool collision in our coverage collection.
-        #
-        # We don't rely on coverage collection in these tests, so disable it to
-        # support both modes of running the tests.
-        provider_kw={"collector": EmptyCoverageCollector()},
     )
     assert isinstance(data.provider, HypofuzzProvider)
     # force HypofuzzProvider to load from the db now, so we can control the

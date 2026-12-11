@@ -27,7 +27,7 @@ from hypothesis import settings
 from hypothesis.control import current_build_context
 from hypothesis.database import BackgroundWriteDatabase
 from hypothesis.extra.hypofuzz.corpus import Behavior, Choices, Corpus
-from hypothesis.extra.hypofuzz.coverage import Branch, CoverageCollector
+from hypothesis.extra.hypofuzz.coverage import Branch
 from hypothesis.extra.hypofuzz.database import (
     ChoicesT,
     DatabaseEvent,
@@ -185,12 +185,9 @@ class HypofuzzProvider(PrimitiveProvider):
         self,
         conjecturedata: ConjectureData | None,
         /,
-        # allow test-time override of the coverage collector.
-        collector: CoverageCollector | None = None,
         database_key: bytes | None = None,
     ) -> None:
         super().__init__(conjecturedata)
-        self.collector = collector
 
         # These two attributes are incremented for every input executed,
         # regardless of origin. This tracks the *total* effort expended by this
@@ -423,18 +420,10 @@ class HypofuzzProvider(PrimitiveProvider):
     def per_test_case_context_manager(self) -> Generator[None, None, None]:
         # Hypothesis collects the branches for us, because we ask for them in
         # self.observability, and we read them from the observation in
-        # after_test_case. That is called by on_observation, since we want to
+        # after_test_case. That is called by _on_observation, since we want to
         # wait until we know a few things about how the execution went.
         self.before_test_case()
-        if self.collector is None:
-            yield
-            return
-        try:
-            with self.collector as collector:
-                yield
-        finally:
-            assert self._state is not None
-            self._state.branches = frozenset(collector.branches)
+        yield
 
     def _test_case_choices(
         self,
@@ -644,8 +633,7 @@ class HypofuzzProvider(PrimitiveProvider):
             return
 
         assert self._state is not None
-        if self._state.branches is None:
-            self._state.branches = observation.metadata.coverage_branches
+        self._state.branches = observation.metadata.coverage_branches
         assert self._state.branches is not None
         assert self.corpus is not None
         assert self.database_key is not None
