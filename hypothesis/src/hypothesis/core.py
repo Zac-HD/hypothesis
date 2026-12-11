@@ -73,6 +73,7 @@ from hypothesis.errors import (
     Unsatisfiable,
     UnsatisfiedAssumption,
 )
+from hypothesis.internal.branches import BranchTracer
 from hypothesis.internal.compat import (
     PYPY,
     add_note,
@@ -108,6 +109,7 @@ from hypothesis.internal.escalation import (
 )
 from hypothesis.internal.healthcheck import fail_health_check
 from hypothesis.internal.observability import (
+    Coverage,
     InfoObservation,
     InfoObservationType,
     ObservabilityConfig,
@@ -1259,8 +1261,12 @@ class StateForActualGivenExecution:
         """
         trace: Trace = frozenset()
         backend_cannot_proceed = False
+        branch_tracer = BranchTracer(
+            enabled=data.observability is not None
+            and data.observability.coverage >= Coverage.BRANCHES
+        )
         try:
-            with Tracer(should_trace=self._should_trace()) as tracer:
+            with Tracer(should_trace=self._should_trace()) as tracer, branch_tracer:
                 try:
                     result = self.execute_once(data)
                     if data.status == Status.VALID and tracer.branches:
@@ -1423,6 +1429,11 @@ class StateForActualGivenExecution:
                     arguments=data._observability_args,
                     timing=self._timing_features,
                     coverage=tractable_coverage_report(trace) or None,
+                    coverage_branches=(
+                        frozenset(branch_tracer.branches)
+                        if data.observability.coverage >= Coverage.BRANCHES
+                        else None
+                    ),
                     phase=phase,
                     backend_metadata=data.provider.observe_test_case(),
                 )

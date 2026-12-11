@@ -60,6 +60,7 @@ from hypothesis.internal.conjecture.providers import (
 from hypothesis.internal.escalation import current_pytest_item
 from hypothesis.internal.intervalsets import IntervalSet
 from hypothesis.internal.observability import (
+    Coverage,
     InfoObservation,
     ObservabilityConfig,
     TestCaseObservation,
@@ -420,18 +421,20 @@ class HypofuzzProvider(PrimitiveProvider):
 
     @contextmanager
     def per_test_case_context_manager(self) -> Generator[None, None, None]:
-        # note that this only collects coverage during test execution, not
-        # prep_args_kwargs_from_strategies. If we want to collect coverage during
-        # input generation, we'll need a separate hypothesis-side hook.
+        # Hypothesis collects the branches for us, because we ask for them in
+        # self.observability, and we read them from the observation in
+        # after_test_case. That is called by on_observation, since we want to
+        # wait until we know a few things about how the execution went.
         self.before_test_case()
+        if self.collector is None:
+            yield
+            return
         try:
-            with self.collector or CoverageCollector() as collector:
+            with self.collector as collector:
                 yield
         finally:
             assert self._state is not None
             self._state.branches = frozenset(collector.branches)
-            # after_test_case is called by _on_observation, since we want to wait
-            # until we know a few things about how the execution went
 
     def _test_case_choices(
         self,
@@ -539,9 +542,11 @@ class HypofuzzProvider(PrimitiveProvider):
 
     @property
     def observability(self) -> ObservabilityConfig:
-        # we need the choice sequence, and collect coverage ourselves.
+        # we need the choice sequence, and the branches which each test case covers.
         return ObservabilityConfig(
-            coverage=False, choices=True, callbacks=(self._on_observation,)
+            coverage=Coverage.BRANCHES,
+            choices=True,
+            callbacks=(self._on_observation,),
         )
 
     def _on_observation(
@@ -639,6 +644,8 @@ class HypofuzzProvider(PrimitiveProvider):
             return
 
         assert self._state is not None
+        if self._state.branches is None:
+            self._state.branches = observation.metadata.coverage_branches
         assert self._state.branches is not None
         assert self.corpus is not None
         assert self.database_key is not None
