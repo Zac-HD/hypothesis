@@ -202,10 +202,8 @@ def _on_py_start(code: types.CodeType, instruction_offset: int) -> object:
 def _on_branch(code: types.CodeType, source_offset: int, dest_offset: int) -> object:
     collecting = _collecting
     if collecting is None:
-        if CAN_DISABLE_BRANCHES:
-            _disabled_in.add(code)
-            return sys.monitoring.DISABLE
-        return None
+        _disabled_in.add(code)
+        return sys.monitoring.DISABLE
     try:
         branch = _BRANCHES_BY_OFFSET[id(code)][source_offset][dest_offset]
     except KeyError:
@@ -214,11 +212,24 @@ def _on_branch(code: types.CodeType, source_offset: int, dest_offset: int) -> ob
     if branch in collecting:
         # The second time in this test case, so it's worth paying to re-enable
         # this event before the next test case, to not hear about it until then.
-        if CAN_DISABLE_BRANCHES:
-            _disabled_in.add(code)
-            return sys.monitoring.DISABLE
-        return None
+        _disabled_in.add(code)
+        return sys.monitoring.DISABLE
     collecting.add(branch)
+    return None
+
+
+def _on_combined_branch(
+    code: types.CodeType, source_offset: int, dest_offset: int
+) -> object:
+    # On Python 3.12 and 3.13, where disabling this would lose the other direction.
+    if (collecting := _collecting) is None:
+        return None
+    try:
+        collecting.add(_BRANCHES_BY_OFFSET[id(code)][source_offset][dest_offset])
+    except KeyError:
+        if (branch := _resolve_branch(code, source_offset, dest_offset)) is None:
+            return sys.monitoring.DISABLE
+        collecting.add(branch)
     return None
 
 
@@ -235,8 +246,9 @@ def _install() -> bool:
         sys.monitoring.register_callback(
             TOOL_ID, sys.monitoring.events.PY_START, _on_py_start
         )
+        callback = _on_branch if CAN_DISABLE_BRANCHES else _on_combined_branch
         for event in _BRANCH_EVENTS:
-            sys.monitoring.register_callback(TOOL_ID, event, _on_branch)
+            sys.monitoring.register_callback(TOOL_ID, event, callback)
         sys.monitoring.set_events(TOOL_ID, sys.monitoring.events.PY_START)
         _installed = True
         return True
