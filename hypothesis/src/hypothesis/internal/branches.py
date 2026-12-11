@@ -41,6 +41,7 @@ Before 3.12 we fall back to ``sys.settrace`` and record transitions between
 lines, without columns.
 """
 
+import atexit
 import os
 import sys
 import threading
@@ -250,8 +251,17 @@ def _install() -> bool:
         for event in _BRANCH_EVENTS:
             sys.monitoring.register_callback(TOOL_ID, event, callback)
         sys.monitoring.set_events(TOOL_ID, sys.monitoring.events.PY_START)
+        atexit.register(_uninstall)
         _installed = True
         return True
+
+
+def _uninstall() -> None:
+    # Otherwise we'd be called for code which runs while the interpreter shuts
+    # down, after the globals which we use have been cleared.
+    sys.monitoring.set_events(TOOL_ID, 0)
+    for event in (sys.monitoring.events.PY_START, *_BRANCH_EVENTS):
+        sys.monitoring.register_callback(TOOL_ID, event, None)
 
 
 def _reenable_branches() -> None:

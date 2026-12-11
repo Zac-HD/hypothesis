@@ -266,6 +266,23 @@ def test_reenabling_branches_restores_their_local_events(monkeypatch):
     assert code not in branches._disabled_in
 
 
+@needs_monitoring
+def test_stops_listening_when_the_interpreter_exits(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        sys.monitoring, "set_events", lambda *args: calls.append(("events", *args))
+    )
+    monkeypatch.setattr(
+        sys.monitoring,
+        "register_callback",
+        lambda *args: calls.append(("callback", *args)),
+    )
+    branches._uninstall()
+    assert calls[0] == ("events", branches.TOOL_ID, 0)
+    assert {callback for *_, callback in calls[1:]} == {None}
+    assert len(calls) == 2 + len(branches._BRANCH_EVENTS)
+
+
 @pytest.mark.parametrize("coverage", [Coverage.NONE, Coverage.LINES, Coverage.BRANCHES])
 def test_observations_include_branches_only_on_request(coverage):
     observations = []
