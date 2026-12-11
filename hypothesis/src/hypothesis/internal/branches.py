@@ -178,9 +178,9 @@ if CAN_DISABLE_BRANCHES:
         sys.monitoring.events.BRANCH_LEFT,
         sys.monitoring.events.BRANCH_RIGHT,
     )
-elif HAS_MONITORING:
+elif HAS_MONITORING:  # pragma: no cover  # Python 3.12 and 3.13
     _BRANCH_EVENTS = (sys.monitoring.events.BRANCH,)
-else:
+else:  # pragma: no cover  # Python 3.11
     _BRANCH_EVENTS = ()
 _LOCAL_EVENTS = sum(_BRANCH_EVENTS)
 
