@@ -73,7 +73,7 @@ from hypothesis.errors import (
     Unsatisfiable,
     UnsatisfiedAssumption,
 )
-from hypothesis.internal.branches import BranchTracer
+from hypothesis.internal.branches import TOOL_ID, Tracer, stop_line_events
 from hypothesis.internal.compat import (
     PYPY,
     add_note,
@@ -130,9 +130,7 @@ from hypothesis.internal.reflection import (
     repr_call,
 )
 from hypothesis.internal.scrutineer import (
-    MONITORING_TOOL_ID,
     Trace,
-    Tracer,
     explanatory_lines,
     tractable_coverage_report,
 )
@@ -980,18 +978,22 @@ class StateForActualGivenExecution:
             current_pytest_item.value, "nodeid", None
         ) or get_pretty_function_description(self.wrapped_test)
 
-    def _should_trace(self):
+    def _should_trace_lines(self):
         # ObservabilityConfig.current() reads the monkeypatchable globals in
         # the observability module at call time, so monkeypatching
         # OBSERVABILITY_COLLECT_COVERAGE continues to work here.
         config = ObservabilityConfig.current()
-        _trace_obs = config is not None and bool(config.coverage)
-        _trace_failure = (
+        return config is not None and bool(config.coverage)
+
+    def _should_trace_arcs(self):
+        return (
             self.failed_normally
             and not self.failed_due_to_deadline
             and {Phase.shrink, Phase.explain}.issubset(self.settings.phases)
         )
-        return _trace_obs or _trace_failure
+
+    def _should_trace(self):
+        return self._should_trace_lines() or self._should_trace_arcs()
 
     def _proxied_test(self, *, timed: bool) -> Callable:
         # Building a signature-preserving proxy is expensive, so we do it once
@@ -1261,18 +1263,25 @@ class StateForActualGivenExecution:
         """
         trace: Trace = frozenset()
         backend_cannot_proceed = False
-        branch_tracer = BranchTracer(
-            enabled=data.observability is not None
-            and data.observability.coverage >= Coverage.BRANCHES
+        tracer = Tracer(
+            arcs=self._should_trace_arcs(),
+            lines=self._should_trace_lines(),
+            branches=data.observability is not None
+            and data.observability.coverage >= Coverage.BRANCHES,
         )
         try:
-            with Tracer(should_trace=self._should_trace()) as tracer, branch_tracer:
+            with tracer:
                 try:
                     result = self.execute_once(data)
-                    if data.status == Status.VALID and tracer.branches:
-                        self.explain_traces[None].add(tracer.branches)
+                    # All we use from a passing test case is which lines ran,
+                    # so if that's all we have it will do.
+                    if data.status == Status.VALID and (
+                        passing := tracer.arcs
+                        or frozenset((None, line) for line in tracer.lines)
+                    ):
+                        self.explain_traces[None].add(passing)
                 finally:
-                    trace = tracer.branches
+                    trace = tracer.arcs
             if result is not None:
                 fail_health_check(
                     self.settings,
@@ -1428,9 +1437,9 @@ class StateForActualGivenExecution:
                     representation=self._string_repr,
                     arguments=data._observability_args,
                     timing=self._timing_features,
-                    coverage=tractable_coverage_report(trace) or None,
+                    coverage=tractable_coverage_report(tracer.lines) or None,
                     coverage_branches=(
-                        frozenset(branch_tracer.branches)
+                        frozenset(tracer.branches)
                         if data.observability.coverage >= Coverage.BRANCHES
                         else None
                     ),
@@ -1489,6 +1498,8 @@ class StateForActualGivenExecution:
                 runner.run()
             finally:
                 self._prng_session = None
+                if self.failed_normally:
+                    stop_line_events()
         note_statistics(runner.statistics)
         # check our own settings as well as observability_enabled(), because
         # we are outside the local_settings context of the engine run here.
@@ -1558,8 +1569,8 @@ class StateForActualGivenExecution:
         ):
             warnings.warn(
                 "avoiding tracing test function because tool id "
-                f"{MONITORING_TOOL_ID} is already taken by tool "
-                f"{sys.monitoring.get_tool(MONITORING_TOOL_ID)}.",
+                f"{TOOL_ID} is already taken by tool "
+                f"{sys.monitoring.get_tool(TOOL_ID)}.",
                 HypothesisWarning,
                 stacklevel=3,
             )

@@ -8,146 +8,21 @@
 # v. 2.0. If a copy of the MPL was not distributed with this file, You can
 # obtain one at https://mozilla.org/MPL/2.0/.
 
-import functools
-import os
 import re
-import subprocess
 import sys
 import sysconfig
-import types
 from collections import defaultdict
 from collections.abc import Iterable
 from enum import IntEnum
 from functools import lru_cache, reduce
 from os import sep
 from pathlib import Path
-from typing import Self, TypeAlias
+from typing import TypeAlias
 
 from hypothesis._settings import Phase, Verbosity
-from hypothesis.internal.compat import PYPY
-from hypothesis.internal.escalation import is_hypothesis_file
+from hypothesis.internal.branches import Arc, Line, should_report_lines
 
-Location: TypeAlias = tuple[str, int]
-Branch: TypeAlias = tuple[Location | None, Location]
-Trace: TypeAlias = frozenset[Branch]
-
-
-@functools.cache
-def should_trace_file(fname: str) -> bool:  # pragma: no cover
-    # fname.startswith("<") indicates runtime code-generation via compile,
-    # e.g. compile("def ...", "<string>", "exec") in e.g. attrs methods.
-    return not (is_hypothesis_file(fname) or fname.startswith("<"))
-
-
-# where possible, we'll use 3.12's new sys.monitoring module for low-overhead
-# coverage instrumentation; on older python versions we'll use sys.settrace.
-# tool_id = 1 is designated for coverage, but we intentionally choose a
-# non-reserved tool id so we can co-exist with coverage tools.
-MONITORING_TOOL_ID = 3
-if hasattr(sys, "monitoring"):  # pragma: no branch  # always true on Python >= 3.12
-    MONITORING_EVENTS = {sys.monitoring.events.LINE: "trace_line"}
-
-
-class Tracer:
-    """A super-simple branch coverage tracer."""
-
-    __slots__ = (
-        "_branches",
-        "_previous_location",
-        "_should_trace",
-        "_tried_and_failed_to_trace",
-    )
-
-    def __init__(self, *, should_trace: bool) -> None:
-        self._branches: set[Branch] = set()
-        self._previous_location: Location | None = None
-        self._tried_and_failed_to_trace = False
-        self._should_trace = should_trace and self.can_trace()
-
-    @staticmethod
-    def can_trace() -> bool:
-        if PYPY:
-            return False
-        if hasattr(sys, "monitoring"):
-            return sys.monitoring.get_tool(MONITORING_TOOL_ID) is None
-        return sys.gettrace() is None  # pragma: no cover  # only on Python < 3.12
-
-    @property
-    def branches(self) -> Trace:
-        return frozenset(self._branches)
-
-    def trace(self, frame, event, arg):  # pragma: no cover  # only on Python < 3.12
-        try:
-            if event == "call":
-                return self.trace
-            elif event == "line":
-                fname = frame.f_code.co_filename
-                if should_trace_file(fname):
-                    current_location = (fname, frame.f_lineno)
-                    self._branches.add((self._previous_location, current_location))
-                    self._previous_location = current_location
-        except RecursionError:
-            pass
-
-    def trace_line(
-        self, code: types.CodeType, line_number: int
-    ) -> None:  # pragma: no cover
-        # sys.monitoring callbacks do not fire for other monitoring tools, so coverage.py
-        # can't see this function.
-        fname = code.co_filename
-        if not should_trace_file(fname):
-            # this function is only called on 3.12+, but we want to avoid an
-            # assertion to that effect for performance.
-            return sys.monitoring.DISABLE  # type: ignore
-
-        current_location = (fname, line_number)
-        self._branches.add((self._previous_location, current_location))
-        self._previous_location = current_location
-
-    def __enter__(self) -> "Self":
-        self._tried_and_failed_to_trace = False
-
-        if not self._should_trace:
-            return self
-
-        if not hasattr(sys, "monitoring"):  # pragma: no cover  # only on Python < 3.12
-            sys.settrace(self.trace)
-            return self
-
-        try:
-            sys.monitoring.use_tool_id(MONITORING_TOOL_ID, "scrutineer")
-        except ValueError:  # pragma: no cover
-            # another thread may have registered a tool for MONITORING_TOOL_ID
-            # since we checked in can_trace; this is a rare race condition.
-            self._tried_and_failed_to_trace = True
-            return self
-
-        for event, callback_name in MONITORING_EVENTS.items():
-            sys.monitoring.set_events(MONITORING_TOOL_ID, event)
-            callback = getattr(self, callback_name)
-            sys.monitoring.register_callback(MONITORING_TOOL_ID, event, callback)
-
-        return self
-
-    def __exit__(self, *args, **kwargs):
-        if not self._should_trace:
-            return
-
-        if not hasattr(sys, "monitoring"):  # pragma: no cover  # only on Python < 3.12
-            sys.settrace(None)
-            return
-
-        if self._tried_and_failed_to_trace:
-            return  # pragma: no cover  # only true after the race in __enter__ above
-
-        # work around free_tool_id not clearing events and callbacks on 3.12 and 3.13.
-        # These set_events and register_callback lines can be removed when we drop support
-        # for 3.13. See https://github.com/python/cpython/issues/111963.
-        sys.monitoring.set_events(MONITORING_TOOL_ID, 0)
-        for event in MONITORING_EVENTS:
-            sys.monitoring.register_callback(MONITORING_TOOL_ID, event, None)
-
-        sys.monitoring.free_tool_id(MONITORING_TOOL_ID)
+Trace: TypeAlias = frozenset[Arc]
 
 
 UNHELPFUL_LOCATIONS = (
@@ -311,34 +186,10 @@ def explanatory_lines(traces, settings):
 # beware the code below; we're using some heuristics to make a nicer report...
 
 
-@functools.lru_cache
-def _get_git_repo_root() -> Path:
-    try:
-        where = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            check=True,
-            timeout=10,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        ).stdout.strip()
-    except Exception:  # pragma: no cover
-        return Path().absolute().parents[-1]
-    else:
-        return Path(where)
-
-
-def tractable_coverage_report(trace: Trace) -> dict[str, list[int]]:
+def tractable_coverage_report(lines: Iterable[Line]) -> dict[str, list[int]]:
     """Report a simple coverage map which is (probably most) of the user's code."""
     coverage: dict = {}
-    t = dict(trace)
-    for file, line in set(t.keys()).union(t.values()) - {None}:  # type: ignore
-        coverage.setdefault(file, set()).add(line)
-    stdlib_fragment = f"{os.sep}lib{os.sep}python3.{sys.version_info.minor}{os.sep}"
-    return {
-        k: sorted(v)
-        for k, v in coverage.items()
-        if stdlib_fragment not in k
-        and (p := Path(k)).is_relative_to(_get_git_repo_root())
-        and "site-packages" not in p.parts
-    }
+    for file, line in lines:
+        if should_report_lines(file):
+            coverage.setdefault(file, set()).add(line)
+    return {k: sorted(v) for k, v in coverage.items()}

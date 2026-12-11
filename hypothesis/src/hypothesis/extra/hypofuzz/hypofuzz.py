@@ -94,9 +94,12 @@ class HitShrinkTimeoutError(Exception):
 
 
 class HypofuzzStateForActualGivenExecution(StateForActualGivenExecution):
-    def _should_trace(self) -> bool:
-        # we don't want line coverage, for observability or the explain phase.
-        # We ask for the set of branches instead; see HypofuzzProvider.observability.
+    # We don't want line coverage, for observability or the explain phase. We
+    # ask for the set of branches instead; see HypofuzzProvider.observability.
+    def _should_trace_lines(self) -> bool:
+        return False
+
+    def _should_trace_arcs(self) -> bool:
         return False
 
 

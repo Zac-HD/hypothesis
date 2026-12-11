@@ -13,6 +13,7 @@ import contextlib
 import inspect
 import json
 import math
+import sys
 import textwrap
 import threading
 import warnings
@@ -476,6 +477,60 @@ def test_minimal_failing_observation():
     assert observation.metadata.reproduction_decorator.startswith("@reproduce_failure")
     assert observation.representation == expected_representation
     assert observation.arguments == {"x": 1, "y": 0}
+
+
+@pytest.mark.skipif(
+    PYPY or IN_COVERAGE_TESTS, reason="coverage requires sys.settrace pre-3.12"
+)
+def test_every_test_case_reports_the_lines_it_ran():
+    lines = {}
+
+    @given(st.integers())
+    @settings(database=None, max_examples=20)
+    def test(n):
+        for _ in range(3):
+            if n % 2:
+                lines[1] = sys._getframe().f_lineno
+            else:
+                lines[0] = sys._getframe().f_lineno
+
+    with capture_observations() as observations:
+        test()
+
+    testcases = [tc for tc in observations if tc.type == "test_case"]
+    assert len(testcases) == 20
+    assert {tc.arguments["n"] % 2 for tc in testcases} == {0, 1}
+    for tc in testcases:
+        odd = tc.arguments["n"] % 2
+        assert lines[odd] in tc.coverage[__file__]
+        assert lines[1 - odd] not in tc.coverage[__file__]
+
+
+@pytest.mark.skipif(
+    PYPY or IN_COVERAGE_TESTS, reason="coverage requires sys.settrace pre-3.12"
+)
+def test_explains_a_failure_while_reporting_lines():
+    failing_line = None
+
+    @given(st.integers())
+    @settings(database=None)
+    def test(n):
+        nonlocal failing_line
+        if n > 100:
+            failing_line = sys._getframe().f_lineno
+            raise AssertionError
+
+    with capture_observations() as observations, pytest.raises(AssertionError) as err:
+        test()
+
+    assert f"{__file__}:{failing_line}" in "\n".join(err.value.__notes__)
+    failed = [
+        tc
+        for tc in observations
+        if tc.type == "test_case" and tc.status == "failed" and tc.coverage
+    ]
+    assert failed
+    assert all(failing_line in tc.coverage[__file__] for tc in failed)
 
 
 @pytest.mark.skipif(

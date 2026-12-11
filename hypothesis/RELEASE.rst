@@ -26,6 +26,10 @@ variable of your choice.
 overhead on Python 3.14 and later, especially for tests which spend their time
 in loops.
 
+Collecting coverage for observability, and shrinking a failing test with the
+:obj:`~hypothesis.Phase.explain` phase enabled, are also faster on Python 3.12
+and later.
+
 This release also fixes several bugs in :doc:`HypoFuzz </hypofuzz/index>`:
 
 - ``setUpClass`` and ``tearDownClass`` were each called twice for
