@@ -30,6 +30,7 @@ from hypothesis.internal.conjecture.choice import (
 from hypothesis.internal.conjecture.data import (
     ConjectureData,
     ConjectureResult,
+    Spans,
     Status,
 )
 from hypothesis.internal.conjecture.engine import ConjectureRunner
@@ -124,6 +125,8 @@ class Corpus:
         self.corpus: set[Choices] = set()
         # For each fingerprint, what's the minimal covering choice sequence?
         self.fingerprints: dict[Fingerprint, NodesT] = {}
+        # the spans of each entry in fingerprints, which the mutator edits along
+        self.spans: dict[Fingerprint, Spans] = {}
         # How many times have we seen each branch since discovering our latest branch?
         self.behavior_counts: Counter[Behavior] = Counter()
         # if we have < 100% stability, one choice sequence might correspond
@@ -179,7 +182,9 @@ class Corpus:
         save_observation: bool,
     ) -> None:
         assert observation.metadata.choice_nodes is not None
+        assert observation.metadata.choice_spans is not None
         self.fingerprints[fingerprint] = observation.metadata.choice_nodes
+        self.spans[fingerprint] = observation.metadata.choice_spans
         choices = Choices(tuple(n.value for n in observation.metadata.choice_nodes))
         if choices not in self.corpus:
             self._db.corpus.save(self.database_key, choices)

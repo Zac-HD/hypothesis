@@ -42,7 +42,7 @@ from hypothesis.extra.hypofuzz.database import (
     test_keys_key,
 )
 from hypothesis.extra.hypofuzz.detection import in_hypofuzz_run
-from hypothesis.extra.hypofuzz.mutator import BlackBoxMutator, CrossOverMutator
+from hypothesis.extra.hypofuzz.mutator import BlackBoxMutator, SpanMutator
 from hypothesis.extra.hypofuzz.utils import lerp, process_uuid
 from hypothesis.internal.conjecture.choice import (
     ChoiceConstraintsT,
@@ -477,9 +477,7 @@ class HypofuzzProvider(PrimitiveProvider):
             if self.ninputs == 0
             else (self.ninputs - len(self.corpus.corpus)) / self.ninputs
         )
-        Mutator = (
-            CrossOverMutator if self.random.random() < p_mutate else BlackBoxMutator
-        )
+        Mutator = SpanMutator if self.random.random() < p_mutate else BlackBoxMutator
         mutator = Mutator(self.corpus, self.random)
 
         choices = mutator.generate_choices()

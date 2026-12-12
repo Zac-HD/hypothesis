@@ -13,6 +13,12 @@ from random import Random
 
 from hypothesis.extra.hypofuzz.corpus import Corpus, Fingerprint
 from hypothesis.extra.hypofuzz.database import ChoicesT
+from hypothesis.internal.conjecture.mutators import (
+    duplicate_span,
+    edit_sequence,
+    perturb_choice,
+    replace_span,
+)
 
 
 class Mutator(abc.ABC):
@@ -39,7 +45,7 @@ class BlackBoxMutator(Mutator):
         return ()
 
 
-class CrossOverMutator(Mutator):
+class SpanMutator(Mutator):
     def _get_weights(self) -> list[float]:
         # (1 / rarest_behavior_count) for each choice sequence
         #
@@ -62,29 +68,33 @@ class CrossOverMutator(Mutator):
         return [x / total for x in weights]
 
     def generate_choices(self) -> ChoicesT:
-        """Splice together two known valid choice sequences.
-
-        This is a pretty poor mutator, and not structure-aware, but works better than
-        the blackbox one already.
+        """Make one edit to a known choice sequence, which follows its structure:
+        the spans that Hypothesis recorded as each strategy drew its part.
         """
-        if not self.corpus.fingerprints:
+        fingerprints = list(self.corpus.fingerprints)
+        if not fingerprints:
             return ()
-        # Choose two previously-seen choice sequences to form a prefix and postfix,
-        # plus some random bytes in the middle to pad it out a bit.
-        # TODO: exploit the .examples tracking for structured mutation.
-        nodes = self.random.choices(
-            list(self.corpus.fingerprints.values()), weights=self._get_weights(), k=2
-        )
-        prefix = tuple(n.value for n in nodes[0])
-        suffix = tuple(n.value for n in nodes[1])
-        # TODO: structure-aware slicing - we want to align the crossover points
-        # with a `start_example()` boundary.  This is tricky to get out of Hypothesis
-        # at the moment though, and we don't have any facilities (beyond luck!)
-        # to line up the postfix boundary correctly.  Requires upstream changes.
-        return (
-            prefix[: self.random.randint(0, len(prefix))]
-            + suffix[: self.random.randint(0, len(suffix))]
-        )
+        random = self.random
+        parent, donor = random.choices(fingerprints, weights=self._get_weights(), k=2)
+        nodes, spans = self.corpus.fingerprints[parent], self.corpus.spans[parent]
+        choices = tuple(n.value for n in nodes)
+        donor_choices = tuple(n.value for n in self.corpus.fingerprints[donor])
+        edits = [
+            lambda: duplicate_span(choices, spans, random),
+            lambda: replace_span(
+                choices, spans, donor_choices, self.corpus.spans[donor], random
+            ),
+            lambda: edit_sequence(choices, spans, random),
+            lambda: perturb_choice(nodes, random),
+            # keep the start, and draw the rest afresh
+            lambda: choices[: random.randrange(len(choices) + 1)],
+        ]
+        random.shuffle(edits)
+        for edit in edits:
+            mutant = edit()
+            if mutant is not None and mutant != choices:
+                return mutant
+        return ()
 
 
 class RadamsaMutator(Mutator):
