@@ -12,11 +12,12 @@ import abc
 from random import Random
 
 from hypothesis.extra.hypofuzz.corpus import Corpus, Fingerprint
-from hypothesis.extra.hypofuzz.database import ChoicesT
 from hypothesis.internal.conjecture.mutators import (
+    MutantT,
     duplicate_span,
     edit_sequence,
     perturb_choice,
+    randomize_span,
     replace_span,
 )
 
@@ -27,7 +28,7 @@ class Mutator(abc.ABC):
         self.random = random
 
     @abc.abstractmethod
-    def generate_choices(self) -> ChoicesT:
+    def generate_choices(self) -> MutantT:
         """
         Generate a choice sequence, usually by choosing and mutating examples from
         the corpus.
@@ -36,7 +37,7 @@ class Mutator(abc.ABC):
 
 
 class BlackBoxMutator(Mutator):
-    def generate_choices(self) -> ChoicesT:
+    def generate_choices(self) -> MutantT:
         """Return an empty prefix, triggering blackbox random generation.
 
         This 'null mutator' is sometimes useful because - doing no work - it's very
@@ -67,7 +68,7 @@ class SpanMutator(Mutator):
         total = sum(weights)
         return [x / total for x in weights]
 
-    def generate_choices(self) -> ChoicesT:
+    def generate_choices(self) -> MutantT:
         """Make one edit to a known choice sequence, which follows its structure:
         the spans that Hypothesis recorded as each strategy drew its part.
         """
@@ -85,6 +86,7 @@ class SpanMutator(Mutator):
                 choices, spans, donor_choices, self.corpus.spans[donor], random
             ),
             lambda: edit_sequence(choices, spans, random),
+            lambda: randomize_span(choices, spans, random),
             lambda: perturb_choice(nodes, random),
             # keep the start, and draw the rest afresh
             lambda: choices[: random.randrange(len(choices) + 1)],

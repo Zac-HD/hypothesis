@@ -58,6 +58,7 @@ from hypothesis.internal.conjecture.choice import (
     StringConstraints,
     ValueHole,
     _hole_budget,
+    any_value,
     choice_constraints_key,
     choice_from_index,
     choice_permitted,
@@ -1370,11 +1371,20 @@ class ConjectureData:
         # own constraints) as usual. Otherwise - a partial or Impossible
         # result, or an aborted inversion - leave the hole for _pop_choice to
         # treat as a misalignment.
-        if (
-            self.prefix is not None
-            and self.index < len(self.prefix)
-            and isinstance(hole := self.prefix[self.index], ValueHole)
-        ):
+        #
+        # A hole for any value is instead ours to fill by drawing afresh. We do
+        # that by setting aside the rest of the prefix until our span ends.
+        rest_of_prefix = None
+        hole = None
+        if self.prefix is not None and self.index < len(self.prefix):
+            hole = self.prefix[self.index]
+        if isinstance(hole, ValueHole) and hole.value is any_value:
+            assert self.prefix is not None
+            if hole.label in (None, label) and self._random is not None:
+                rest_of_prefix = tuple(self.prefix[self.index + 1 :])
+                self.prefix = tuple(self.prefix[: self.index])
+        elif isinstance(hole, ValueHole):
+            assert self.prefix is not None
             self._inverting = True
             _hole_budget.remaining = HOLE_LIMIT
             try:
@@ -1436,6 +1446,9 @@ class ConjectureData:
             return v
         finally:
             self.stop_span()
+            if rest_of_prefix is not None:
+                assert self.prefix is not None
+                self.prefix = (*self.prefix, *rest_of_prefix)
 
     @property
     def next_span_index(self) -> int:

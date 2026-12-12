@@ -26,6 +26,7 @@ from hypothesis.internal.conjecture.floats import float_to_lex, lex_to_float
 from hypothesis.internal.conjecture.utils import identity
 from hypothesis.internal.floats import float_to_int, make_float_clamper, sign_aware_lte
 from hypothesis.internal.intervalsets import IntervalSet
+from hypothesis.utils.conventions import UniqueIdentifier
 
 if TYPE_CHECKING:
     from hypothesis.strategies._internal.strategies import SearchStrategy
@@ -121,6 +122,9 @@ class ImpureInversion(InvertAborted):
     abandons the inversion."""
 
 
+any_value = UniqueIdentifier("any_value")
+
+
 @dataclass(slots=True, frozen=True)
 class ValueHole:
     """A hole in a choice sequence: a value some strategy declined to encode,
@@ -131,6 +135,11 @@ class ValueHole:
     hole is treated as a misalignment. ``candidates`` holds alternative
     partial encodings of the value, each itself possibly containing nested
     holes.
+
+    A hole whose value is ``any_value`` asks for a fresh draw instead: the
+    strategy drawn at its position generates as it would past the end of the
+    choice sequence, and replay then continues with the choices after the hole.
+    If ``label`` is given, only a span with that label may claim the hole.
     """
 
     # any value a strategy might re-encode, not just the choice types
@@ -139,6 +148,7 @@ class ValueHole:
     candidates: "tuple[tuple[ChoiceT | ValueHole, ...], ...]" = ()
     # why direct encoding failed
     cause: str | None = None
+    label: int | None = None
 
     def __post_init__(self) -> None:
         remaining = getattr(_hole_budget, "remaining", None)

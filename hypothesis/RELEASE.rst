@@ -4,4 +4,5 @@ RELEASE_TYPE: patch
 your strategies, instead of splicing together two earlier inputs at arbitrary
 points. It can replace one part of an input with the matching part of another,
 remove, repeat, or reorder the elements of a list or the steps of a state
-machine, and make small changes to a single value.
+machine, make small changes to a single value, and draw one part of an
+input afresh while keeping the rest.

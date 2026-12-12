@@ -14,11 +14,13 @@ import pytest
 
 from hypothesis import given, strategies as st
 from hypothesis.control import BuildContext
+from hypothesis.internal.conjecture.choice import ValueHole
 from hypothesis.internal.conjecture.data import ConjectureData
 from hypothesis.internal.conjecture.mutators import (
     duplicate_span,
     edit_sequence,
     perturb_choice,
+    randomize_span,
     replace_span,
 )
 from hypothesis.internal.intervalsets import IntervalSet
@@ -48,7 +50,8 @@ def mutants(edit, strategy, choices, *args):
     results = []
     for seed in range(300):
         mutant = edit(data.choices, data.spans, *args, Random(seed))
-        if mutant is not None:
+        # leaving aside those with something to draw afresh, which could be anything
+        if mutant is not None and not any(isinstance(c, ValueHole) for c in mutant):
             results.append(run(strategy, mutant)[0])
     return results
 
@@ -94,6 +97,82 @@ def test_edit_sequence_edits_nested_sequences():
     assert [[1, 2], [3, 3]] in results
 
 
+def holes(strategy, choices, edit):
+    """The mutants of ``choices`` which have holes, with the label of each hole
+    replaced by the span of choices which it stands for."""
+    _, data = run(strategy, choices)
+    results = set()
+    for seed in range(300):
+        mutant = edit(data.choices, data.spans, Random(seed))
+        if mutant is not None and any(isinstance(c, ValueHole) for c in mutant):
+            results.add(tuple("?" if isinstance(c, ValueHole) else c for c in mutant))
+    return results
+
+
+def test_edit_sequence_inserts_items_to_draw_afresh():
+    results = holes(LISTS, ONE_TWO_THREE, edit_sequence)
+    # an item keeps its choice to continue the list, and loses its element
+    assert results == {
+        (True, "?", True, 1, True, 2, True, 3, False),
+        (True, 1, True, "?", True, 2, True, 3, False),
+        (True, 1, True, 2, True, "?", True, 3, False),
+        (True, 1, True, 2, True, 3, True, "?", False),
+    }
+
+
+def test_inserted_items_are_drawn_afresh():
+    _, data = run(LISTS, ONE_TWO_THREE)
+    lengths = set()
+    for seed in range(300):
+        mutant = edit_sequence(data.choices, data.spans, Random(seed))
+        if any(isinstance(c, ValueHole) for c in mutant):
+            ls, replayed = run(LISTS, mutant)
+            assert replayed.misaligned_at is None
+            assert len(ls) == 4
+            lengths.add(len(ls))
+    assert lengths == {4}
+
+
+def test_inserted_items_have_a_hole_for_each_span_within_them():
+    strategy = st.lists(st.tuples(st.integers(0, 9), st.just(None), st.booleans()))
+    results = holes(strategy, (True, 1, True, False), edit_sequence)
+    # the tuple is one span, so one hole
+    assert results == {
+        (True, "?", True, 1, True, False),
+        (True, 1, True, True, "?", False),
+    }
+
+
+def test_inserted_items_have_no_hole_for_a_span_without_choices():
+    strategy = st.lists(st.just(0), max_size=5)
+    assert holes(strategy, (True, False), edit_sequence) == set()
+    assert [0, 0] in mutants(edit_sequence, strategy, (True, False))
+
+
+def test_randomize_span_leaves_a_hole_with_the_label_of_the_span():
+    strategy = st.tuples(LISTS, st.text("ab"))
+    choices = (True, 1, True, 2, False, "ab")
+    _, data = run(strategy, choices)
+    assert holes(strategy, choices, randomize_span) == {
+        ("?", "ab"),  # the list
+        (True, "?", True, 2, False, "ab"),  # an element
+        (True, 1, True, "?", False, "ab"),
+        (True, 1, True, 2, False, "?"),  # the text
+    }
+    labels = {span.label for span in data.spans}
+    for seed in range(20):
+        mutant = randomize_span(data.choices, data.spans, Random(seed))
+        assert {c.label for c in mutant if isinstance(c, ValueHole)} <= labels
+
+
+@pytest.mark.parametrize(
+    "strategy, choices", [(st.just(1), ()), (st.integers(), (1,)), (LISTS, (False,))]
+)
+def test_randomize_span_needs_a_span_with_only_some_of_the_choices(strategy, choices):
+    _, data = run(strategy, choices)
+    assert randomize_span(data.choices, data.spans, Random(0)) is None
+
+
 def test_replace_span_takes_a_span_with_the_same_label_from_the_donor():
     strategy = st.tuples(LISTS, st.text("ab", max_size=3))
     _, donor = run(strategy, (True, 7, True, 8, False, "ab"))
@@ -107,7 +186,9 @@ def test_replace_span_takes_a_span_with_the_same_label_from_the_donor():
 
 def test_replace_span_needs_a_matching_span():
     _, donor = run(st.text("ab"), ("a",))
-    assert mutants(replace_span, LISTS, (True, 1, False), donor.choices, donor.spans) == []
+    assert (
+        mutants(replace_span, LISTS, (True, 1, False), donor.choices, donor.spans) == []
+    )
 
 
 def test_duplicate_span_copies_one_span_over_another():

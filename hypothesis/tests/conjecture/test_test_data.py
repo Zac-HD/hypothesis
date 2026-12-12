@@ -17,7 +17,7 @@ import pytest
 from hypothesis import strategies as st
 from hypothesis.control import BuildContext
 from hypothesis.errors import Frozen
-from hypothesis.internal.conjecture.choice import ChoiceTemplate, ValueHole
+from hypothesis.internal.conjecture.choice import ChoiceTemplate, ValueHole, any_value
 from hypothesis.internal.conjecture.data import (
     MAX_DEPTH,
     ConjectureData,
@@ -523,6 +523,49 @@ def test_value_hole_is_claimed_by_the_drawn_strategy():
     assert value == 5000
     assert d.misaligned_at is None
     assert d.choices == (0, 5000)
+
+
+def test_hole_for_any_value_is_filled_by_drawing_afresh():
+    # The strategy drawn at the hole generates as it would past the end of the
+    # prefix, and then the replay carries on with the choices after the hole.
+    values = set()
+    for seed in range(20):
+        d = ConjectureData(prefix=(ValueHole(any_value), 7), random=Random(seed))
+        with BuildContext(d, wrapped_test=lambda: None):
+            ls = d.draw(st.lists(st.integers(0, 9)))
+            n = d.draw(st.integers(0, 9))
+        d.freeze()
+        assert n == 7
+        assert d.misaligned_at is None
+        assert d.choices[-1] == 7
+        values.add(tuple(ls))
+    assert len(values) > 5
+
+
+def test_hole_for_any_value_can_name_the_span_which_fills_it():
+    inner = st.integers(0, 9)
+    outer = st.tuples(inner, st.integers(0, 9))
+    for seed in range(10):
+        # both spans start at the hole, and only the inner one may claim it
+        prefix = (ValueHole(any_value, label=inner.label), 7)
+        d = ConjectureData(prefix=prefix, random=Random(seed))
+        with BuildContext(d, wrapped_test=lambda: None):
+            assert d.draw(outer)[1] == 7
+        assert d.misaligned_at is None
+
+
+@pytest.mark.parametrize(
+    "hole, random",
+    [(ValueHole(any_value, label=1), Random(0)), (ValueHole(any_value), None)],
+)
+def test_hole_for_any_value_which_cannot_be_filled_is_a_misalignment(hole, random):
+    # because no span with that label starts there, or we have no way to draw
+    d = ConjectureData(prefix=(hole,), random=random)
+    with BuildContext(d, wrapped_test=lambda: None):
+        value = d.draw(st.integers(0, 10))
+    d.freeze()
+    assert value == 0
+    assert d.misaligned_at is not None
 
 
 def test_value_hole_out_of_image_is_a_misalignment():

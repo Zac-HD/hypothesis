@@ -49,10 +49,13 @@ from hypothesis.internal.conjecture.choice import (
     ChoiceT,
     ChoiceTemplate,
     ChoiceTypeT,
+    ValueHole,
+    any_value,
     choice_permitted,
     choices_size,
 )
 from hypothesis.internal.conjecture.data import ConjectureData, Status
+from hypothesis.internal.conjecture.mutators import MutantT
 from hypothesis.internal.conjecture.providers import (
     COLLECTION_DEFAULT_MAX_SIZE,
     PrimitiveProvider,
@@ -122,7 +125,7 @@ class QueuePriority(IntEnum):
 
 @dataclass
 class State:
-    choices: ChoicesT
+    choices: MutantT
     priority: QueuePriority | None
     start_time: float
     save_rolling_observation: bool
@@ -138,6 +141,11 @@ class State:
 
     branches: frozenset[Branch] | None = None
     observation: Observation | None = None
+    # how many spans we're inside, and the depth and position of the ValueHole
+    # that we're filling, if any
+    depth: int = 0
+    hole_depth: int | None = None
+    hole_index: int = 0
     extra_queue_data: Any | None = None
 
 
@@ -435,7 +443,7 @@ class HypofuzzProvider(PrimitiveProvider):
 
     def _test_case_choices(
         self,
-    ) -> tuple[ChoicesT, QueuePriority | None, Any | None]:
+    ) -> tuple[MutantT, QueuePriority | None, Any | None]:
         # return the choices for this test case. The choices might come from
         # either _choices_queue, or a mutator.
 
@@ -683,8 +691,9 @@ class HypofuzzProvider(PrimitiveProvider):
                 QueuePriority.FAILURE_UNSHRUNK: FailureState.UNSHRUNK,
                 QueuePriority.FAILURE_FIXED: FailureState.FIXED,
             }[self._state.priority]
+            # choices from the queue never have holes in them
             self.downgrade_failure(
-                self._state.choices, failure_observation, state=state
+                cast(ChoicesT, self._state.choices), failure_observation, state=state
             )
 
         behaviors_before = len(self.corpus.behavior_counts)
@@ -834,22 +843,62 @@ class HypofuzzProvider(PrimitiveProvider):
         self, choice_type: ChoiceTypeT, constraints: ChoiceConstraintsT
     ) -> ChoiceT:
         assert self._state is not None
-        # Choice sequences include forced choices, which Hypothesis never asks
-        # us for, so our position is its count of choices rather than ours.
-        # (not len(data.nodes), which copies every node into a tuple)
-        index = len(self._state.data._nodes) - self._state.nodes_start
+        index = self._index()
         if index >= len(self._state.choices):
             # past our prefix. draw a random choice
             return self._fresh_choice(choice_type, constraints)
 
         choice = self._state.choices[index]
-        if choice_type != CHOICE_TYPES[type(choice)] or not choice_permitted(
-            choice, constraints
+        if (
+            self._state.hole_depth is not None
+            or isinstance(choice, ValueHole)
+            or choice_type != CHOICE_TYPES[type(choice)]
+            or not choice_permitted(choice, constraints)
         ):
-            # misalignment. draw a random choice
-            choice = self._fresh_choice(choice_type, constraints)
+            # we're filling a hole, or misaligned. draw a random choice
+            return self._fresh_choice(choice_type, constraints)
 
         return choice
+
+    def _index(self) -> int:
+        # Choice sequences include forced choices, which Hypothesis never asks
+        # us for, so our position is its count of choices rather than ours.
+        # (not len(data.nodes), which copies every node into a tuple)
+        assert self._state is not None
+        return len(self._state.data._nodes) - self._state.nodes_start
+
+    def span_start(self, label: int, /) -> None:
+        state = self._state
+        if state is None:
+            return
+        state.depth += 1
+        index = self._index()
+        if (
+            state.hole_depth is None
+            and index < len(state.choices)
+            and isinstance(hole := state.choices[index], ValueHole)
+            and hole.value is any_value
+            and hole.label in (None, label)
+        ):
+            state.hole_depth = state.depth
+            state.hole_index = index
+
+    def span_end(self, discard: bool, /) -> None:
+        state = self._state
+        if state is None:
+            return
+        if state.depth == state.hole_depth:
+            # put what we drew in place of the hole, so that the choices after it
+            # are where we'll look for them
+            start = state.hole_index
+            drawn = state.data._nodes[state.nodes_start + start :]
+            state.choices = (
+                *state.choices[:start],
+                *(node.value for node in drawn),
+                *state.choices[start + 1 :],
+            )
+            state.hole_depth = None
+        state.depth -= 1
 
     def draw_boolean(
         self,

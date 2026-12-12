@@ -37,8 +37,14 @@ from hypothesis.extra.hypofuzz.provider import (
     QueuePriority,
     bucket_features,
 )
-from hypothesis.internal.conjecture.choice import choice_equal, choice_permitted
+from hypothesis.internal.conjecture.choice import (
+    ValueHole,
+    any_value,
+    choice_equal,
+    choice_permitted,
+)
 from hypothesis.internal.conjecture.data import ConjectureData
+from hypothesis.internal.conjecture.mutators import randomize_span
 from hypothesis.internal.conjecture.provider_conformance import (
     choice_types_constraints,
     constraints_strategy,
@@ -605,3 +611,66 @@ def test_ignores_observation_from_before_the_test_case_started():
     assert provider._state is None
     provider.after_test_case(provider.most_recent_observation)
     assert provider.ninputs == ninputs
+
+
+def _target_with_holes(monkeypatch):
+    seen = []
+
+    @given(st.lists(st.integers(0, 3)), st.text("ab"))
+    def test_a(ls, s):
+        seen.append((ls, s))
+
+    target = FuzzTarget.from_hypothesis_test(
+        test_a, database=HypofuzzDatabase(InMemoryExampleDatabase())
+    )
+    target._enter_fixtures()
+
+    def run(choices):
+        def test_case_choices():
+            target.provider._start_phase(Phase.GENERATE)
+            return (choices, None, None)
+
+        monkeypatch.setattr(target.provider, "_test_case_choices", test_case_choices)
+        data = target.new_conjecture_data()
+        target._execute_once(data)
+        ran.append(data)
+        return seen[-1]
+
+    ran = []
+    choices = (True, 1, True, 2, False, "ab")
+    assert run(choices) == ([1, 2], "ab")
+    return run, choices, ran[-1].spans
+
+
+def test_fills_a_hole_and_keeps_the_choices_around_it(monkeypatch):
+    run, choices, spans = _target_with_holes(monkeypatch)
+    expected = {
+        (0, 5): lambda ls, s: s == "ab",
+        (1, 2): lambda ls, s: len(ls) == 2 and ls[1] == 2 and s == "ab",
+        (3, 4): lambda ls, s: len(ls) == 2 and ls[0] == 1 and s == "ab",
+        (5, 6): lambda ls, s: ls == [1, 2],
+    }
+    for seed in range(100):
+        mutant = randomize_span(choices, spans, Random(seed))
+        (start,) = (i for i, c in enumerate(mutant) if isinstance(c, ValueHole))
+        end = start + len(choices) - len(mutant) + 1
+        results = [run(mutant) for _ in range(20)]
+        assert len({repr(result) for result in results}) > 1
+        assert all(expected.pop((start, end), lambda *_: True)(*r) for r in results)
+    assert not expected
+
+
+def test_fills_the_holes_of_an_inserted_item(monkeypatch):
+    run, choices, spans = _target_with_holes(monkeypatch)
+    (element,) = {s.label for s in spans if (s.start, s.end) == (1, 2)}
+    mutant = (True, ValueHole(any_value, label=element), *choices)
+    for _ in range(10):
+        ls, s = run(mutant)
+        assert (ls[1:], s) == ([1, 2], "ab")
+
+
+def test_treats_an_unclaimed_hole_as_a_misalignment(monkeypatch):
+    run, choices, _spans = _target_with_holes(monkeypatch)
+    ls, s = run((ValueHole(any_value, label=12345), *choices[1:]))
+    assert isinstance(ls, list)
+    assert isinstance(s, str)

@@ -21,12 +21,21 @@ to replay as written. It is a perfectly acceptable choice sequence to try.
 from collections import defaultdict
 from collections.abc import Sequence
 from random import Random
-from typing import AnyStr
+from typing import AnyStr, TypeAlias
 
-from hypothesis.internal.conjecture.choice import ChoiceNode, ChoiceT, choice_permitted
+from hypothesis.internal.conjecture.choice import (
+    ChoiceNode,
+    ChoiceT,
+    ValueHole,
+    any_value,
+    choice_permitted,
+)
 from hypothesis.internal.conjecture.data import Spans
 
-ChoicesT = tuple[ChoiceT, ...]
+ChoicesT: TypeAlias = tuple[ChoiceT, ...]
+
+
+MutantT: TypeAlias = tuple[ChoiceT | ValueHole, ...]
 
 
 def duplicate_span(choices: ChoicesT, spans: Spans, random: Random) -> ChoicesT | None:
@@ -157,44 +166,93 @@ def replace_span(
     )
 
 
-def _sequences(spans: Spans) -> list[list[tuple[int, int]]]:
-    """The items of each sequence, as the (start, end) of their choices.
+def _runs(spans: Spans) -> list[list[int]]:
+    """Each run of two or more sibling spans with the same label."""
+    runs = []
+    for children in spans.children:
+        run: list[int] = []
+        for child in children:
+            if run and spans[child].label != spans[run[-1]].label:
+                runs.append(run)
+                run = []
+            run.append(child)
+        runs.append(run)
+    return [run for run in runs if len(run) > 1]
+
+
+def _sequences(spans: Spans) -> list[list[int]]:
+    """The spans which are the items of each sequence.
 
     We take a sequence to be a run of sibling spans with the same label, like the
     elements of a list or the steps of a state machine. Both of those end with a
     span which only says to stop, so we leave the last span of a run in place.
     """
-    sequences = []
-    for children in spans.children:
-        run: list[tuple[int, int]] = []
-        label = None
-        for child in children:
-            span = spans[child]
-            if span.label != label:
-                sequences.append(run[:-1])
-                run, label = [], span.label
-            run.append((span.start, span.end))
-        sequences.append(run[:-1])
-    return [items for items in sequences if items]
+    return [run[:-1] for run in _runs(spans)]
 
 
-def edit_sequence(choices: ChoicesT, spans: Spans, random: Random) -> ChoicesT | None:
-    """Delete, repeat, or move some adjacent items of a sequence."""
+def randomize_span(choices: ChoicesT, spans: Spans, random: Random) -> MutantT | None:
+    """Replace a span with a hole, so that it is drawn afresh."""
+    # An item of a sequence starts by choosing whether to continue, which
+    # decides what comes after the item as well. Leave those to edit_sequence.
+    items = {span for run in _runs(spans) for span in run}
+    targets = []
+    for parent, children in enumerate(spans.children):
+        extent = (spans[parent].start, spans[parent].end)
+        targets += [
+            spans[child]
+            for child in children
+            if child not in items and spans[child].start < spans[child].end
+            # this would be the same as redrawing its parent
+            and (spans[child].start, spans[child].end) != extent
+        ]
+    if not targets:
+        return None
+    target = random.choice(targets)
+    return (
+        *choices[: target.start],
+        ValueHole(any_value, label=target.label),
+        *choices[target.end :],
+    )
+
+
+def _fresh_item(choices: ChoicesT, spans: Spans, item: int) -> MutantT:
+    """Like this item, except that each span within it is a hole. That keeps
+    what makes it an item, such as the choice to continue a list."""
+    result: list[ChoiceT | ValueHole] = []
+    at = spans[item].start
+    for child in spans.children[item]:
+        span = spans[child]
+        if span.start < span.end:
+            result += [
+                *choices[at : span.start],
+                ValueHole(any_value, label=span.label),
+            ]
+            at = span.end
+    return (*result, *choices[at : spans[item].end])
+
+
+def edit_sequence(choices: ChoicesT, spans: Spans, random: Random) -> MutantT | None:
+    """Delete, repeat, or move some adjacent items of a sequence, or insert an
+    item to be drawn afresh."""
     if not (sequences := _sequences(spans)):
         return None
     items = random.choice(sequences)
     # favor short slices, which are more likely to keep whatever the rest relies on
     length = random.randint(1, random.randint(1, len(items)))
     first = random.randint(0, len(items) - length)
-    start, end = items[first][0], items[first + length - 1][1]
-    boundaries = [items[0][0]] + [item_end for _, item_end in items]
+    start, end = spans[items[first]].start, spans[items[first + length - 1]].end
+    boundaries = [spans[items[0]].start] + [spans[item].end for item in items]
     destinations = [b for b in boundaries if not start <= b <= end]
-    edits = ("delete", "repeat", "move") if destinations else ("delete", "repeat")
+    edits = ["delete", "repeat", "insert"] + ["move"] * bool(destinations)
     edit = random.choice(edits)
     if edit == "delete":
         return choices[:start] + choices[end:]
     if edit == "repeat":
         return choices[:end] + choices[start:]
+    if edit == "insert":
+        to = random.choice(boundaries)
+        fresh = _fresh_item(choices, spans, items[first])
+        return (*choices[:to], *fresh, *choices[to:])
     to = random.choice(destinations)
     if to < start:
         return choices[:to] + choices[start:end] + choices[to:start] + choices[end:]
