@@ -52,3 +52,21 @@ so that no owner counts for more than ten tests.
 - The corpus pinned requirements on Linux ARM; some pins do not install on x86.
 - Only a 500-example calibration has been run, not a timed fuzzing comparison.
 - `ObservabilityConfig` and observation objects are internal Hypothesis API.
+
+## Calibration results
+
+`results/` holds one 500-example, generate-only run of every test for each of
+two seeds, packed by `harness/collect_results.py`, plus the per-repo build
+status. `harness/calibration.py data/groups.json.gz results` prints the summary
+and writes `results/calibration.csv.gz` with a verdict per test. A test is
+`usable` if it passed on both seeds.
+
+| split | tests | usable | failed | flaky | setup-failed | timeout | error | skipped |
+|-------|-------|--------|--------|-------|--------------|---------|-------|---------|
+| train | 698   | 634    | 20     | 13    | 21           | 6       | 4     | 0       |
+| test  | 680   | 644    | 23     | 6     | 2            | 2       | 1     | 2       |
+
+Usable tests cover 109 train and 115 test repos (101 and 106 owners), and keep
+360 of 417 and 368 of 400 units of owner-capped weight. Four repos could no
+longer be fetched at their pinned commit, which accounts for 20 of the
+setup failures.

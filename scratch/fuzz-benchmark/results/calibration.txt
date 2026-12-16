@@ -1,0 +1,101 @@
+            tests         error        failed         flaky  setup-failed       skipped       timeout        usable
+train         698             4            20            13            21             0             6           634
+test          680             1            23             6             2             2             2           644
+test-00       121             0             2             0             0             0             0           119
+test-01       100             0             2             0             0             0             0            98
+test-02       100             0             0             0             0             0             0           100
+test-03       100             0             3             0             0             0             0            97
+test-04       100             0             6             3             1             1             0            89
+test-05       100             0             6             2             0             1             2            89
+test-06        59             1             4             1             1             0             0            52
+train-00      124             0             0             0             0             0             0           124
+train-01      100             0             0             4             0             0             4            92
+train-02      100             0             0             2             9             0             0            89
+train-03      100             0             3             1             0             0             2            94
+train-04      100             0             0             3             9             0             0            88
+train-05      100             3            13             0             2             0             0            82
+train-06       74             1             4             3             1             0             0            65
+
+corpus status x verdict:
+  failed  error             1
+  failed  failed           38
+  failed  flaky             6
+  failed  timeout           1
+  failed  usable           69
+  passed  error             4
+  passed  failed            5
+  passed  flaky            13
+  passed  setup-failed     23
+  passed  skipped           2
+  passed  timeout           7
+  passed  usable         1209
+
+unusable tests by repo:
+     9  setup-failed HidekiHokuto/algolib
+     8  setup-failed RockeyDon/async_pipeline
+     5  failed       PokeAPI/pokebase
+     5  failed       nexla-opensource/nexla-sdk
+     4  timeout      cleder/fastkml
+     3  flaky        DKISTDC/dkist
+     3  failed       ppb/ppb-vector
+     3  error        bowtie-json-schema/bowtie
+     3  flaky        radeklat/words-to-regular-expression
+     3  failed       davzaman/autopopulus
+     2  flaky        sixty-north/segpy
+     2  timeout      MarkCBell/curver
+     2  flaky        whitemech/pylogics
+     2  setup-failed CompleteTech-LLC-AI-Research/ai-research-integration-platform
+     2  failed       zmitchell/annotation-abuse
+     2  failed       pyjanitor-devs/pyjanitor
+     2  failed       rmusser01/tldw_chatbook
+     2  failed       pkozakowski/hyperion
+     2  failed       matthewdeanmartin/markpickle
+     2  failed       radeklat/words-to-regular-expression
+     2  timeout      drhagen/tensora
+     2  flaky        petbox-dev/dca
+     1  flaky        cleder/fastkml
+     1  flaky        ppb/ppb-vector
+     1  setup-failed CompNet/Renard
+     1  flaky        pavelsof/ipalint
+     1  failed       gnosis/dex-open-solver
+     1  flaky        IwoHerka/kite
+     1  error        MontrealAI/AGI-Alpha-Agent-v0
+     1  failed       damiondoesthings/fluentiter
+     1  failed       deathbeds/schemata
+     1  failed       piccolbo/autosig
+     1  setup-failed thecontextcache/contextcache
+     1  failed       twitter/dict_minimize
+     1  flaky        twitter/dict_minimize
+     1  flaky        zhengtong0898/notebook
+     1  failed       benroeder/conductor
+     1  failed       Sheshuk/snap-combine
+     1  failed       Zac-HD/hypofuzz
+     1  setup-failed elizaaverywilson/studatio
+     1  skipped      jim-schilling/splurge-dsv
+     1  failed       MideTechnology/endaq-python
+     1  failed       PyCQA/isort
+     1  skipped      bionumpy/bionumpy
+     1  failed       brocksam/pyproprop
+     1  flaky        EleutherAI/mdl
+     1  error        HiPhish/functional-fizzbuzz
+     1  setup-failed iamtonymayse/gepa-next
+     1  failed       mkowalski/python-advanced-course-cern
+     1  failed       openedx/edx-ace
+     1  failed       skane88/BeamDesign
+     1  failed       xen0l/aws-gate
+
+train: 634 usable of 698 tests, 109 repos, 101 owners
+  weight kept: 360.1 of 417.0
+  same final line count on both seeds: 545
+  new line at case >= 10 on both seeds: 480
+  new line at case >= 100 on either seed: 281
+  seconds per 500 cases: median 5.4, p90 40.9, max 277
+  median lines: 122.5
+
+test: 644 usable of 680 tests, 115 repos, 106 owners
+  weight kept: 367.8 of 400.0
+  same final line count on both seeds: 515
+  new line at case >= 10 on both seeds: 522
+  new line at case >= 100 on either seed: 343
+  seconds per 500 cases: median 9.3, p90 73.2, max 242
+  median lines: 218.0
