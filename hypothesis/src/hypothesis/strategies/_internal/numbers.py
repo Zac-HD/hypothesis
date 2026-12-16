@@ -243,7 +243,7 @@ class FloatStrategy(SearchStrategy[float]):
             return NanStrategy()
 
         constraints, pred = get_float_predicate_bounds(condition)
-        if not constraints:
+        if not constraints and pred is not None:
             return super().filter(pred)
         min_bound = constraints.get("min_value", -math.inf)
         if sign_aware_lte(min_bound, self.min_value):
@@ -264,11 +264,9 @@ class FloatStrategy(SearchStrategy[float]):
 
         if not sign_aware_lte(min_bound, max_bound):
             return nothing()
-        if (
-            min_bound > self.min_value
-            or self.max_value > max_bound
-            or (self.allow_nan and (-math.inf < min_bound or max_bound < math.inf))
-        ):
+        # We only get here if the predicate compares its argument to a number,
+        # which is always false for NaN - even if the bounds are both infinite.
+        if min_bound > self.min_value or self.max_value > max_bound or self.allow_nan:
             self = type(self)(
                 min_value=min_bound,
                 max_value=max_bound,

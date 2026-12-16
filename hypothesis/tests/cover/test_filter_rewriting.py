@@ -1143,6 +1143,23 @@ def test_float_filter_rewriting_treats_zeros_as_equal():
     assert_all_examples(st.floats().filter(lambda x: x < 0.0), lambda x: x != 0)
 
 
+@pytest.mark.parametrize(
+    "pred",
+    [
+        partial(operator.ge, math.inf),
+        partial(operator.le, -math.inf),
+        lambda x: x <= 1e999,
+        lambda x: -1e999 <= x <= 1e999,
+    ],
+    ids=get_pretty_function_description,
+)
+def test_float_filter_comparing_to_infinity_excludes_only_nan(pred):
+    s = st.floats().filter(pred)
+    assert_all_examples(s, lambda x: not math.isnan(x))
+    assert s.wrapped_strategy.min_value == -math.inf
+    assert s.wrapped_strategy.max_value == math.inf
+
+
 INEXACT_BOUNDS = st.one_of(
     st.integers(),
     st.integers(-10, 10).map(lambda n: 2**53 + n),
