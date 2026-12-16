@@ -1,14 +1,24 @@
+# This file is part of Hypothesis, which may be found at
+# https://github.com/HypothesisWorks/hypothesis/
+#
+# Copyright the Hypothesis Authors.
+# Individual contributors are listed in AUTHORS.rst and the git log.
+#
+# This Source Code Form is subject to the terms of the Mozilla Public License,
+# v. 2.0. If a copy of the MPL was not distributed with this file, You can
+# obtain one at https://mozilla.org/MPL/2.0/.
+
 """Select the candidate tests from the Hypothesis Corpus 2026.
 
 usage: candidates.py data.db coverage_growth.csv candidates.json
 """
 
 import collections
-from pathlib import Path
 import csv
 import json
 import sqlite3
 import sys
+from pathlib import Path
 
 corpus_db, growth_csv, out = sys.argv[1:4]
 MAX_TESTS_PER_OWNER = 200
@@ -22,7 +32,10 @@ DROPPED_REPOS = {
 }
 
 con = sqlite3.connect(f"file:{corpus_db}?mode=ro", uri=True)
-growth = {int(r["node_id"]): r for r in csv.DictReader(Path(growth_csv).read_text().splitlines())}
+growth = {
+    int(r["node_id"]): r
+    for r in csv.DictReader(Path(growth_csv).read_text().splitlines())
+}
 rows = con.execute("""
     select n.id, r.full_name, m.generation_percent, r.stargazers_count
     from core_node n

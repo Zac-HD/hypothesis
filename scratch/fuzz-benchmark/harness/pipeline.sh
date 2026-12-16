@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build each group image, run the calibration seeds with no network, then delete the image to save disk. Resumable.
 H="$(cd "$(dirname "$0")" && pwd)"; cd "$H"
-for G in $(python3 -I -c "import json,sys; print(' '.join(g['name'] for g in json.load(open(sys.argv[1]))))" ../data/groups.json); do
+for G in $(python3 -I -c "import gzip,json,sys; print(' '.join(g['name'] for g in json.load(gzip.open(sys.argv[1]))))" ../data/groups.json.gz); do
   [ -f "work/$G/done" ] && continue
   echo "=== $G build $(date +%T)"
   docker image inspect "bench-$G" >/dev/null 2>&1 || ./build_group.sh "$G" > "work/$G.build.out" 2>&1 || { echo "build failed: $G"; continue; }

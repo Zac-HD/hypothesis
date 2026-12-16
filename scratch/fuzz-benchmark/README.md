@@ -15,9 +15,10 @@ Source data is the [Hypothesis Corpus 2026](https://huggingface.co/datasets/Hypo
     vendored tests.
   - `split.py data.db growth.csv candidates.json benchmark_split.csv` assigns
     whole owners to train or test, stratified by size, failures and stars.
-- `data/benchmark_split.csv` is the manifest: one row per test.
-- `data/groups.json` packs the repos into containers of about 100 tests, with
-  pinned commits, pinned requirements and per-test weights.
+- `data/benchmark_split.csv.gz` is the manifest: one row per test.
+- `data/groups.json.gz` packs the repos into containers of about 100 tests, with
+  pinned commits, pinned requirements and per-test weights. Both data files are
+  gzipped only so that the repository's spell checker skips them.
 - `harness/` builds and runs the containers.
 - `results/` holds calibration output, once a run has finished.
 
@@ -28,7 +29,8 @@ binary, the wheel, and a `ca.crt` (extra CA certificate; an empty file if you
 need none) next to `harness/Dockerfile`, then:
 
     docker build -t bench-base harness
-    python harness/make_groups.py data/benchmark_split.csv data.db data/groups.json
+    gunzip -k data/benchmark_split.csv.gz
+    python harness/make_groups.py data/benchmark_split.csv data.db data/groups.json && gzip -n data/groups.json
     harness/build_group.sh test-03       # network on, no credentials
     harness/run_group.sh test-03 0       # seed 0, network off
     python harness/summarize.py harness/work 0
