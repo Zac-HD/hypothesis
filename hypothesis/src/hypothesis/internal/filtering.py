@@ -250,7 +250,7 @@ def get_numeric_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
         if (
             (isinstance(arg, Decimal) and Decimal.is_snan(arg))
             or not isinstance(arg, (int, float, Fraction, Decimal))
-            or math.isnan(arg)
+            or (isinstance(arg, (float, Decimal)) and math.isnan(arg))
         ):
             return unchanged
         options = {
@@ -303,26 +303,33 @@ def get_numeric_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
 
 def get_integer_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
     constraints, new_predicate = get_numeric_predicate_bounds(predicate)
+    unsatisfiable = ConstructivePredicate({"min_value": 1, "max_value": -1}, None)
 
+    # We compare to infinity rather than using math.isinf(), because the latter
+    # errors on integers and fractions which are too large to convert to a float.
     if "min_value" in constraints:
-        if constraints["min_value"] == -math.inf:
+        min_value = constraints["min_value"]
+        if min_value == -math.inf:
             del constraints["min_value"]
-        elif math.isinf(constraints["min_value"]):
-            return ConstructivePredicate({"min_value": 1, "max_value": -1}, None)
-        elif constraints["min_value"] != int(constraints["min_value"]):
-            constraints["min_value"] = ceil(constraints["min_value"])
-        elif constraints.get("exclude_min", False):
-            constraints["min_value"] = int(constraints["min_value"]) + 1
+        elif min_value == math.inf:
+            return unsatisfiable
+        elif min_value != int(min_value):
+            constraints["min_value"] = ceil(min_value)
+        else:
+            exclude_min = constraints.get("exclude_min", False)
+            constraints["min_value"] = int(min_value) + int(exclude_min)
 
     if "max_value" in constraints:
-        if constraints["max_value"] == math.inf:
+        max_value = constraints["max_value"]
+        if max_value == math.inf:
             del constraints["max_value"]
-        elif math.isinf(constraints["max_value"]):
-            return ConstructivePredicate({"min_value": 1, "max_value": -1}, None)
-        elif constraints["max_value"] != int(constraints["max_value"]):
-            constraints["max_value"] = floor(constraints["max_value"])
-        elif constraints.get("exclude_max", False):
-            constraints["max_value"] = int(constraints["max_value"]) - 1
+        elif max_value == -math.inf:
+            return unsatisfiable
+        elif max_value != int(max_value):
+            constraints["max_value"] = floor(max_value)
+        else:
+            exclude_max = constraints.get("exclude_max", False)
+            constraints["max_value"] = int(max_value) - int(exclude_max)
 
     kw_categories = {"min_value", "max_value", "len"}
     constraints = {k: v for k, v in constraints.items() if k in kw_categories}
