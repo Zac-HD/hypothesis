@@ -29,3 +29,27 @@ For example, if you are testing a url parser, you might consider strings with mu
 Finally, `this blog post
 <https://blog.foretellix.com/2016/12/23/verification-coverage-and-maximization-the-big-picture/>`__
 gives a good overview of this coverage-driven verification workflow.
+
+.. _hypofuzz-nopython:
+
+Testing code which isn't Python
+-------------------------------
+
+Sometimes the code under test isn't running in the Python process at all: for example, a web service tested over HTTP by `Schemathesis <https://schemathesis.readthedocs.io/en/stable/>`__, or a database tested through its client. The branch coverage of the Python test code then says little about what the code under test did, and each new branch in your HTTP client would count as a discovery worth exploring further.
+
+``hypothesis fuzz --nopython`` ignores the coverage of Python code entirely, so that :func:`hypothesis.event` and :func:`hypothesis.target` are the only things which guide the fuzzer. Report whatever you can observe about what the code under test did:
+
+.. code-block:: python
+
+    import requests
+
+    from hypothesis import event, given, strategies as st, target
+
+    @given(st.text())
+    def test_search(query: str):
+        response = requests.get("http://localhost:8000/search", params={"q": query})
+        event(f"status: {response.status_code}")
+        target(len(response.json().get("results", [])), label="number of results")
+        assert response.status_code < 500
+
+A test which reports no events or targets gets no feedback at all under ``--nopython``, and HypoFuzz can do no better than random generation for it.

@@ -896,6 +896,7 @@ class FuzzWorkerHub:
                     kwargs={
                         "pytest_args": self.pytest_args,
                         "shared_state": shared_state,
+                        "python_coverage": detection._python_coverage,
                     },
                 )
                 self.processes.append(process)
@@ -1054,14 +1055,17 @@ def worker_identity(*, in_directory: Path | None = None) -> WorkerIdentity:
 def _start_worker(
     pytest_args: Sequence[str],
     shared_state: Mapping,
+    *,
+    python_coverage: bool = True,
 ) -> None:
     """Collect and fuzz tests.
 
     Designed to be used inside a multiprocessing.Process started with the spawn()
     method - requires picklable arguments but works on Windows too.
     """
-    # we set this in entrypoint.fuzz, but we're in a new process, so we have to
-    # set it again.
+    # we set these in entrypoint.run_fuzzer, but we're in a new process, so we
+    # have to set them again.
     detection._in_hypofuzz_run = True
+    detection._python_coverage = python_coverage
     worker = FuzzWorker(pytest_args=pytest_args, shared_state=shared_state)
     worker.start()

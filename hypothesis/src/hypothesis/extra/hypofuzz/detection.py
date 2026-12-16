@@ -9,6 +9,9 @@
 # obtain one at https://mozilla.org/MPL/2.0/.
 
 _in_hypofuzz_run: bool = False
+# Whether new branches of Python code count as new behavior. ``hypothesis fuzz
+# --nopython`` turns this off, to be guided only by event() and target().
+_python_coverage: bool = True
 
 
 def in_hypofuzz_run() -> bool:

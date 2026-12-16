@@ -28,6 +28,7 @@ def run_fuzzer(
     dashboard_only: bool,
     host: str,
     port: int,
+    python_coverage: bool = True,
     pytest_args: tuple[str, ...],
 ) -> NoReturn:
     """Implements the ``hypothesis fuzz`` command, which is defined in
@@ -37,6 +38,7 @@ def run_fuzzer(
         numprocesses = psutil.cpu_count(logical=False) or psutil.cpu_count() or 1
 
     detection._in_hypofuzz_run = True
+    detection._python_coverage = python_coverage
 
     dash_proc = None
     if dashboard or dashboard_only:
@@ -91,7 +93,11 @@ def _debug_ranges_disabled() -> bool:
 def _fuzz_impl(n_processes: int, pytest_args: tuple[str, ...]) -> None:
     from hypothesis.extra.hypofuzz.hypofuzz import FuzzWorkerHub
 
-    if sys.version_info[:2] >= (3, 12) and _debug_ranges_disabled():
+    if (
+        detection._python_coverage
+        and sys.version_info[:2] >= (3, 12)
+        and _debug_ranges_disabled()
+    ):
         raise Exception(
             "The current python interpreter lacks position information for its "
             "code, which Hypothesis relies on to track branch coverage.\n\nThis can "

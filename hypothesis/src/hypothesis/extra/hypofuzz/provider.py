@@ -26,6 +26,7 @@ from sortedcontainers import SortedList
 from hypothesis import settings
 from hypothesis.control import current_build_context
 from hypothesis.database import BackgroundWriteDatabase
+from hypothesis.extra.hypofuzz import detection
 from hypothesis.extra.hypofuzz.corpus import Behavior, Choices, Corpus
 from hypothesis.extra.hypofuzz.database import (
     ChoicesT,
@@ -252,7 +253,7 @@ class HypofuzzProvider(PrimitiveProvider):
                 "will silence this error (but not persist discovered behaviors "
                 "across runs)."
             )
-        if not Tracer.can_trace():
+        if detection._python_coverage and not Tracer.can_trace():
             self._errored_in_startup = True
             raise RuntimeError(
                 '@settings(backend="hypofuzz") cannot collect the branch coverage '
@@ -513,9 +514,10 @@ class HypofuzzProvider(PrimitiveProvider):
 
     @property
     def observability(self) -> ObservabilityConfig:
-        # we need the choice sequence, and the branches which each test case covers.
+        # we need the choice sequence, and the branches which each test case
+        # covers - unless only events and targets are to count as behaviors.
         return ObservabilityConfig(
-            coverage=Coverage.BRANCHES,
+            coverage=Coverage.BRANCHES if detection._python_coverage else False,
             choices=True,
             callbacks=(self._on_observation,),
         )
@@ -615,8 +617,8 @@ class HypofuzzProvider(PrimitiveProvider):
             return
 
         assert self._state is not None
-        self._state.branches = observation.metadata.coverage_branches
-        assert self._state.branches is not None
+        # None if we didn't ask for the branches, under --nopython
+        self._state.branches = observation.metadata.coverage_branches or frozenset()
         assert self.corpus is not None
         assert self.database_key is not None
         assert self.db is not None

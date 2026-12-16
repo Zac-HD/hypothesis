@@ -300,9 +300,16 @@ def test_fuzz_passes_options_to_the_fuzzer(monkeypatch):
             "dashboard_only": False,
             "host": "localhost",
             "port": 9999,
+            "python_coverage": True,
             "pytest_args": ("tests/", "-k", "parse"),
         }
     ]
+
+
+def test_fuzz_nopython_turns_off_python_coverage(monkeypatch):
+    result, (call,) = run_fuzz_command(monkeypatch, ["--nopython"])
+    assert result.exit_code == 0, result.output
+    assert call["python_coverage"] is False
 
 
 def test_fuzz_rejects_its_own_options_after_separator(monkeypatch):

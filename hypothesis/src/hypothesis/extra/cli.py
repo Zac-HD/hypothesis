@@ -114,8 +114,16 @@ else:
         metavar="PORT",
         help="Optional port for the dashboard (if any). 0 to request an arbitrary open port",
     )
+    @click.option(
+        "--nopython",
+        is_flag=True,
+        help="ignore the coverage of Python code, so that only event() and "
+        "target() guide the fuzzer, e.g. to test a service in another process",
+    )
     @click.argument("pytest_args", nargs=-1, metavar="[-- PYTEST_ARGS]")
-    def fuzz(numprocesses, dashboard, dashboard_only, host, port, pytest_args):
+    def fuzz(
+        numprocesses, dashboard, dashboard_only, host, port, nopython, pytest_args
+    ):
         """[hypofuzz] runs tests with an adaptive coverage-guided fuzzer.
 
         Unrecognised arguments are passed through to `pytest` to select the tests
@@ -149,6 +157,7 @@ else:
             dashboard_only=dashboard_only,
             host=host,
             port=port,
+            python_coverage=not nopython,
             pytest_args=pytest_args,
         )
 

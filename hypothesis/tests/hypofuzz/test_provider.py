@@ -20,7 +20,7 @@ from hypothesis import assume, event, given, settings, strategies as st
 from hypothesis._settings import local_settings
 from hypothesis.control import BuildContext
 from hypothesis.database import InMemoryExampleDatabase
-from hypothesis.extra.hypofuzz import provider
+from hypothesis.extra.hypofuzz import detection, provider
 from hypothesis.extra.hypofuzz.database import (
     ChoicesT,
     DatabaseEvent,
@@ -369,6 +369,35 @@ def test_explicit_backend_errors_if_it_cannot_collect_coverage(monkeypatch):
 
     with pytest.raises(RuntimeError, match="cannot collect the branch coverage"):
         f()
+
+
+def test_only_events_are_behaviors_without_python_coverage(monkeypatch):
+    monkeypatch.setattr(detection, "_python_coverage", False)
+    # which is also how to fuzz when we couldn't collect the coverage anyway
+    monkeypatch.setattr(Tracer, "can_trace", staticmethod(lambda: False))
+
+    @given(st.integers())
+    def test_a(n):
+        if n == 10:
+            pass
+        event("big" if n > 100 else "small")
+
+    target = FuzzTarget.from_hypothesis_test(
+        test_a, database=HypofuzzDatabase(InMemoryExampleDatabase())
+    )
+    target._enter_fixtures()
+    for n in [10, 5, 200]:
+        target._execute_once(target.new_conjecture_data(choices=[n]))
+        target.run_one()  # replays it for stability, which adds it to the corpus
+
+    corpus = target.provider.corpus
+    assert set(corpus.behavior_counts) == {"event:small", "event:big"}
+    assert {
+        tuple(n.value for n in nodes) for nodes in corpus.fingerprints.values()
+    } == {
+        (5,),
+        (200,),
+    }
 
 
 def test_does_not_switch_to_generate_when_replaying(monkeypatch):

@@ -17,4 +17,7 @@ Options:
   --host HOST                   Optional host for the dashboard
   --port PORT                   Optional port for the dashboard (if any). 0 to
                                 request an arbitrary open port  [0<=x<=65535]
+  --nopython                    ignore the coverage of Python code, so that
+                                only event() and target() guide the fuzzer,
+                                e.g. to test a service in another process
   -h, --help                    Show this message and exit.

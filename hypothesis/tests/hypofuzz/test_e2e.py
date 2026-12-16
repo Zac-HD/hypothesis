@@ -151,6 +151,39 @@ main()
     assert "not today" in skip.metadata.traceback
 
 
+def test_nopython_reaches_the_workers(tmp_path):
+    # The test fails only where --nopython took effect, and the fuzzer exits
+    # only once it has failed.
+    test_dir, _db_dir = setup_test_code(
+        tmp_path,
+        """
+        from hypothesis.extra.hypofuzz import detection
+
+        @given(st.integers())
+        def test_a(n):
+            assert detection._python_coverage
+        """,
+    )
+    script = """
+from hypothesis.extra.cli import main
+from hypothesis.extra.hypofuzz.hypofuzz import FuzzWorkerHub
+
+FuzzWorkerHub._rebalance_interval = 0.5
+main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script]
+        + ["fuzz", "-n", "1", "--no-dashboard", "--nopython", "--", str(test_dir)],
+        # we don't need the position information which branch coverage does
+        env=os.environ | {"PYTHONNODEBUGRANGES": "1"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=WAIT,
+    )
+    assert result.returncode == 1
+    assert "Found a failing input for every test!" in result.stderr
+
+
 def test_dashboard_only_exits_if_collection_fails(tmp_path):
     result = subprocess.run(
         ["hypothesis", "fuzz", "--dashboard-only", "--", str(tmp_path)],
