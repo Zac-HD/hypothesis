@@ -80,6 +80,11 @@ def run_node(task):
     except subprocess.TimeoutExpired:
         rc, tail = 124, "timeout"
     lines = Path(part).read_text() if os.path.exists(part) else ""
+    # pytest reports ids relative to its rootdir, which is not always the repo root
+    lines = "".join(
+        json.dumps({**json.loads(line), "node": n["id"]}) + "\n"
+        for line in lines.splitlines()
+    )
     if not lines:  # the test never reached its call phase
         lines = (
             json.dumps(

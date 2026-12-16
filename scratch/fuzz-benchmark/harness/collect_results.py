@@ -23,7 +23,12 @@ results.mkdir(exist_ok=True)
 for done in sorted(work.glob("*/done")):
     group = done.parent
     for seed_dir in sorted(group.glob("out/seed*")):
-        records = b"".join(p.read_bytes() for p in sorted(seed_dir.glob("*.jsonl")))
+        records = "".join(
+            json.dumps({"repo": p.stem.replace("__", "/", 1), **json.loads(line)})
+            + "\n"
+            for p in sorted(seed_dir.glob("*.jsonl"))
+            for line in p.read_text().splitlines()
+        ).encode()
         out = results / f"{group.name}.{seed_dir.name}.jsonl.gz"
         out.write_bytes(gzip.compress(records, mtime=0))
     status = []

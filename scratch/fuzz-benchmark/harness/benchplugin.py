@@ -86,8 +86,12 @@ def on_observation(obs):
 add_observability_callback(on_observation)
 
 
-def pytest_collection_modifyitems(items):
+def pytest_collection_modifyitems(config, items):
+    # A repo's own pytest-timeout limit would cut long runs short.
+    no_timeout = config.pluginmanager.hasplugin("timeout")
     for item in items:
+        if no_timeout:
+            item.add_marker(pytest.mark.timeout(0), append=False)
         fn = getattr(item, "obj", None)
         if fn is None or not is_hypothesis_test(fn):
             continue
