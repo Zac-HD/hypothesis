@@ -336,34 +336,44 @@ def get_integer_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
     return ConstructivePredicate(constraints, new_predicate)
 
 
+def _nearest_float(value: int | float | Fraction | Decimal) -> float:
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
+
+
 def get_float_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
     constraints, new_predicate = get_numeric_predicate_bounds(predicate)
+    unsatisfiable = ConstructivePredicate(
+        {"min_value": math.inf, "max_value": -math.inf}, None
+    )
 
+    # Converting a bound to the nearest float might round it in either direction.
+    # We want the tightest float bounds which admit only values satisfying the
+    # predicate, so we step inwards if the float is outside of the true bound,
+    # or equal to an exclusive bound.
     if "min_value" in constraints:
         min_value = constraints["min_value"]
-        constraints["min_value"] = float(constraints["min_value"])
-        if min_value < constraints["min_value"] or (
-            min_value == constraints["min_value"]
-            and constraints.get("exclude_min", False)
+        as_float = _nearest_float(min_value)
+        if as_float < min_value or (
+            as_float == min_value and constraints.get("exclude_min", False)
         ):
-            constraints["min_value"] = next_up(
-                abs(constraints["min_value"])
-                if constraints["min_value"] == 0
-                else constraints["min_value"]
-            )
+            if as_float == math.inf:
+                return unsatisfiable
+            as_float = next_up(abs(as_float) if as_float == 0 else as_float)
+        constraints["min_value"] = as_float
 
     if "max_value" in constraints:
         max_value = constraints["max_value"]
-        constraints["max_value"] = float(constraints["max_value"])
-        if max_value > constraints["max_value"] or (
-            max_value == constraints["max_value"]
-            and constraints.get("exclude_max", False)
+        as_float = _nearest_float(max_value)
+        if as_float > max_value or (
+            as_float == max_value and constraints.get("exclude_max", False)
         ):
-            constraints["max_value"] = next_down(
-                -abs(constraints["max_value"])
-                if constraints["max_value"] == 0
-                else constraints["max_value"]
-            )
+            if as_float == -math.inf:
+                return unsatisfiable
+            as_float = next_down(-abs(as_float) if as_float == 0 else as_float)
+        constraints["max_value"] = as_float
 
     # Comparisons treat the two zeros as equal, but our bounds are sign-aware,
     # so an inclusive bound of zero has to include both.
