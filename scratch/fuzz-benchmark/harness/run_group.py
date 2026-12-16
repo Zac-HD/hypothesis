@@ -50,6 +50,11 @@ def run_node(task):
         HOME="/tmp",
     )
     t0 = time.time()
+    if not os.path.exists(py):  # the build never produced an environment
+        rec = {"node": n["id"], "outcome": "setup-failed", "error": "no environment"}
+        with lock, open(out, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        return
     try:
         p = subprocess.run(
             [

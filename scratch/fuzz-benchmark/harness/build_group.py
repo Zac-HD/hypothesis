@@ -12,6 +12,7 @@
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -73,6 +74,10 @@ for d in group["repos"]:
     else:
         py = f"{env}/bin/python"
         req = f"/bench/status/{slug}.req.txt"
+        # GPU runtime libraries are several GB each and unused with CPU-only torch.
+        d["requirements"] = [
+            r for r in d["requirements"] if not re.match(r"(nvidia-|triton\b)", r, re.I)
+        ]
         Path(req).write_text("\n".join(d["requirements"]) + "\n")
         rc, out = sh(
             [
