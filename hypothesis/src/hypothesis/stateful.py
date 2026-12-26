@@ -60,8 +60,8 @@ from hypothesis.internal.reflection import (
     proxies,
 )
 from hypothesis.internal.validation import check_type
+from hypothesis.lowlevel import FeatureFlags, feature_flags
 from hypothesis.reporting import current_verbosity, report
-from hypothesis.strategies._internal.featureflags import FeatureFlags, FeatureStrategy
 from hypothesis.strategies._internal.strategies import (
     Ex,
     OneOfStrategy,
@@ -1264,7 +1264,7 @@ class RuleStrategy(SearchStrategy):
         self.rules, rule_names, self.rules_strategy = self._setup_for(type(machine))
 
         self.enabled_rules_strategy = st.shared(
-            FeatureStrategy(at_least_one_of=rule_names),
+            feature_flags(at_least_one_of=rule_names),
             key=("enabled rules", machine),
         )
 

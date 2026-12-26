@@ -8,12 +8,15 @@
 # v. 2.0. If a copy of the MPL was not distributed with this file, You can
 # obtain one at https://mozilla.org/MPL/2.0/.
 
+import pytest
+
 from hypothesis import given, strategies as st
-from hypothesis.strategies._internal.featureflags import FeatureFlags, FeatureStrategy
+from hypothesis.errors import InvalidArgument
+from hypothesis.lowlevel import FeatureFlags, feature_flags
 
 from tests.common.debug import find_any, minimal
 
-STRAT = FeatureStrategy()
+STRAT = feature_flags()
 
 
 def test_can_all_be_enabled():
@@ -80,6 +83,33 @@ def test_repr_can_be_evalled(data):
         assert flags2.is_enabled(f)
 
 
-@given(FeatureStrategy(at_least_one_of={"a", "b", "c"}))
+@given(feature_flags(at_least_one_of={"a", "b", "c"}))
 def test_can_avoid_disabling_every_flag(flags):
     assert any(flags.is_enabled(k) for k in {"a", "b", "c"})
+
+
+def test_rejects_contradictory_flags():
+    with pytest.raises(InvalidArgument):
+        FeatureFlags(enabled=["a"], disabled=["a"])
+
+
+def test_rejects_non_iterable_names():
+    with pytest.raises(InvalidArgument):
+        feature_flags(at_least_one_of=1)
+
+
+def test_strategy_repr():
+    assert repr(feature_flags()) == "feature_flags()"
+    assert (
+        repr(feature_flags(at_least_one_of=["a", "b"]))
+        == "feature_flags(at_least_one_of=('a', 'b'))"
+    )
+
+
+def test_swarm_finds_long_runs_of_one_feature():
+    names = list("abcdefgh")
+    flags = st.shared(feature_flags(at_least_one_of=names), key="swarm")
+    strategy = flags.flatmap(
+        lambda f: st.lists(st.sampled_from(names).filter(f.is_enabled), min_size=10)
+    )
+    assert minimal(strategy, lambda ls: len(set(ls)) == 1) == ["a"] * 10

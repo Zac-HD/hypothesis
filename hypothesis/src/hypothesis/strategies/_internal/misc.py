@@ -8,12 +8,13 @@
 # v. 2.0. If a copy of the MPL was not distributed with this file, You can
 # obtain one at https://mozilla.org/MPL/2.0/.
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from typing import Any, Never, NoReturn
 
 from hypothesis.internal.conjecture.choice import Impossible, InvertResultT, ValueHole
 from hypothesis.internal.conjecture.data import ConjectureData
 from hypothesis.internal.reflection import get_pretty_function_description
+from hypothesis.lowlevel import FeatureFlags
 from hypothesis.strategies._internal.strategies import (
     Ex,
     RecurT,
@@ -149,6 +150,19 @@ class BooleansStrategy(SearchStrategy[bool]):
 
     def __repr__(self) -> str:
         return "booleans()"
+
+
+class FeatureFlagsStrategy(SearchStrategy[FeatureFlags]):
+    def __init__(self, at_least_one_of: tuple[Hashable, ...]) -> None:
+        super().__init__()
+        self.at_least_one_of = at_least_one_of
+
+    def do_draw(self, data: ConjectureData) -> FeatureFlags:
+        return FeatureFlags(_data=data, _at_least_one_of=self.at_least_one_of)
+
+    def __repr__(self) -> str:
+        arg = f"at_least_one_of={self.at_least_one_of!r}" * bool(self.at_least_one_of)
+        return f"feature_flags({arg})"
 
 
 class WeightedBooleansStrategy(SearchStrategy[bool]):
