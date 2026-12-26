@@ -37,7 +37,6 @@ import types
 from difflib import get_close_matches
 from functools import partial
 from multiprocessing import Pool
-from pathlib import Path
 
 try:
     import pytest
@@ -234,7 +233,9 @@ else:
 
     def _refactor(func, fname):
         try:
-            oldcode = Path(fname).read_text(encoding="utf-8")
+            # open() rather than read_text(), to preserve the newlines
+            with open(fname, encoding="utf-8", newline="") as f:
+                oldcode = f.read()
         except (OSError, UnicodeError) as err:
             # Permissions or encoding issue, or file deleted, etc.
             return f"skipping {fname!r} due to {err}"
@@ -255,7 +256,8 @@ else:
             raise
 
         if newcode != oldcode:
-            Path(fname).write_text(newcode, encoding="utf-8")
+            with open(fname, "w", encoding="utf-8", newline="") as f:
+                f.write(newcode)
 
     @main.command()  # type: ignore  # Click adds the .command attribute
     @click.argument("path", type=str, required=True, nargs=-1)
