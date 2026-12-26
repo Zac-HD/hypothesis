@@ -10,6 +10,7 @@
 
 import hashlib
 import re
+from dataclasses import dataclass
 
 import pytest
 
@@ -209,3 +210,27 @@ def test_invalid_call_syntax_falls_back_to_repr(snapshot):
         raise AssertionError
 
     assert _get_output(inner) == snapshot
+
+
+@dataclass
+class MutableUser:
+    name: str
+    admin: bool
+
+
+@st.composite
+def admins(draw):
+    user = draw(st.builds(MutableUser, st.just("a"), admin=st.just(False)))
+    user.admin = True
+    return user
+
+
+def test_reports_current_fields_of_modified_dataclass():
+    @settings(phases=[Phase.generate], database=None)
+    @given(admins())
+    def inner(user):
+        assert not user.admin
+
+    with pytest.raises(AssertionError) as err:
+        inner()
+    assert "MutableUser(name='a', admin=True)" in "\n".join(err.value.__notes__)

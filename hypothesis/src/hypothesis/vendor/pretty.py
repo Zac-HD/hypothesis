@@ -63,7 +63,9 @@ Inheritance diagram:
 """
 
 import ast
+import dataclasses
 import datetime
+import enum
 import re
 import struct
 import sys
@@ -73,9 +75,10 @@ from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import Callable, Collection, Generator, Iterable, Sequence
 from contextlib import contextmanager, suppress
 from enum import Enum, Flag
-from functools import partial
+from functools import partial, reduce
 from io import StringIO, TextIOBase
 from math import copysign, isnan
+from operator import or_
 from typing import TYPE_CHECKING, Any, Optional, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
@@ -334,6 +337,10 @@ class RepresentationPrinter:
                     if len(strs) == 1:
                         return printers[0](obj, self, cycle)
 
+                # Members of e.g. `class E(str, Enum)` are enum members first
+                if issubclass(type(obj), Enum) and type(obj) not in self.type_pprinters:
+                    return _repr_enum(obj, self, cycle)
+
                 # Next walk the mro and check for either:
                 #   1) a registered printer
                 #   2) a _repr_pretty_ method
@@ -354,24 +361,8 @@ class RepresentationPrinter:
                             self.type_pprinters[cls] = printer
                             return printer(obj, self, cycle)
                         else:
-                            if hasattr(cls, "__attrs_attrs__"):
-                                return pprint_fields(
-                                    obj,
-                                    self,
-                                    cycle,
-                                    [at.name for at in cls.__attrs_attrs__ if at.init],
-                                )
-                            if hasattr(cls, "__dataclass_fields__"):
-                                return pprint_fields(
-                                    obj,
-                                    self,
-                                    cycle,
-                                    [
-                                        k
-                                        for k, v in cls.__dataclass_fields__.items()
-                                        if v.init
-                                    ],
-                                )
+                            if _has_fields(cls):
+                                return pprint_fields(obj, self, cycle, _init_fields(cls))
 
                 # A user-provided repr. Find newlines and replace them with p.break_()
                 return _repr_pprint(obj, self, cycle)
@@ -534,6 +525,13 @@ class RepresentationPrinter:
             with suppress(Exception):
                 # Check whether the repr is valid syntax:
                 ast.parse(repr(obj))
+                if (
+                    name == type(obj).__name__
+                    and _has_fields(type(obj))
+                    and _was_modified(obj, args, kwargs)
+                ):
+                    # The original call no longer describes this object
+                    return pprint_fields(obj, self, cycle, _init_fields(type(obj)))
                 # Given that the repr is valid syntax, check the call:
                 p = RepresentationPrinter()
                 p.stack = self.stack.copy()
@@ -920,20 +918,49 @@ def _repr_pprint(obj: object, p: RepresentationPrinter, cycle: bool) -> None:
         p.text(output_line)
 
 
+def _has_fields(cls: type) -> bool:
+    return hasattr(cls, "__attrs_attrs__") or dataclasses.is_dataclass(cls)
+
+
+def _init_fields(cls: type) -> dict[str, str]:
+    """Map each ``__init__`` argument of an attrs class or dataclass to the name
+    of the attribute which stores it."""
+    if hasattr(cls, "__attrs_attrs__"):
+        return {
+            getattr(at, "alias", None) or at.name.lstrip("_"): at.name
+            for at in cls.__attrs_attrs__
+            if at.init
+        }
+    return {f.name: f.name for f in dataclasses.fields(cls) if f.init}
+
+
+def _was_modified(
+    obj: object, args: Sequence[object], kwargs: dict[str, object]
+) -> bool:
+    """Whether the fields of this attrs or dataclass instance differ from the
+    arguments it was created with."""
+    fields = _init_fields(type(obj))
+    return any(
+        (current := getattr(obj, fields[arg])) is not value and current != value
+        for arg, value in [*zip(fields, args, strict=False), *kwargs.items()]
+        if arg in fields and hasattr(obj, fields[arg])
+    )
+
+
 def pprint_fields(
-    obj: object, p: RepresentationPrinter, cycle: bool, fields: Iterable[str]
+    obj: object, p: RepresentationPrinter, cycle: bool, fields: dict[str, str]
 ) -> None:
     name = get_class_name(obj.__class__)
     if cycle:
         return p.text(f"{name}(...)")
     with p.group(1, name + "(", ")"):
-        for idx, field in enumerate(fields):
+        for idx, (arg, attribute) in enumerate(fields.items()):
             if idx:
                 p.text(",")
                 p.breakable()
-            p.text(field)
+            p.text(arg)
             p.text("=")
-            p.pretty(getattr(obj, field))
+            p.pretty(getattr(obj, attribute))
 
 
 def _get_span_comment(
@@ -1157,13 +1184,22 @@ def _repr_dataframe(
 
 def _repr_enum(obj: Enum, p: RepresentationPrinter, cycle: bool) -> None:
     tname = get_class_name(type(obj))
+    if type(obj).__repr__ in (enum.global_enum_repr, enum.global_flag_repr):
+        p.text(repr(obj))  # e.g. re.IGNORECASE
+        return
+    members = [obj]
     if isinstance(obj, Flag):
-        p.text(
-            " | ".join(f"{tname}.{x.name}" for x in type(obj) if x & obj == x)
-            or f"{tname}({obj.value!r})"  # if no matching members
+        members = [x for x in type(obj) if x & obj == x]
+        # We can only write this as a union of members if they cover every bit
+        if not members or reduce(or_, members) != obj:
+            p.text(f"{tname}({obj.value!r})")
+            return
+    p.text(
+        " | ".join(
+            f"{tname}.{x.name}" if x.name.isidentifier() else f"{tname}[{x.name!r}]"
+            for x in members
         )
-    else:
-        p.text(f"{tname}.{obj.name}")
+    )
 
 
 class _ReprDots:

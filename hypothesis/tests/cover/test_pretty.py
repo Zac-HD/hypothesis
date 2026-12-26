@@ -52,9 +52,10 @@ import re
 import struct
 import warnings
 from collections import Counter, OrderedDict, defaultdict, deque
-from dataclasses import dataclass, field
-from enum import Enum, Flag
+from dataclasses import InitVar, dataclass, field
+from enum import Enum, Flag, IntEnum, IntFlag
 from functools import partial
+from typing import ClassVar
 
 import pytest
 
@@ -646,6 +647,22 @@ class AnEnum(Enum):
     SOME_MEMBER = 1
 
 
+class AStrEnum(str, Enum):
+    A = "a"
+
+
+class AnIntEnum(IntEnum):
+    A = 1
+
+
+class AnIntFlag(IntFlag):
+    A = 1
+    B = 2
+
+
+NonIdentifierEnum = Enum("NonIdentifierEnum", ["a b"])
+
+
 class Options(Flag):
     A = 1
     B = 2
@@ -680,6 +697,13 @@ class LyingReprOptions(Flag):
         "LyingReprOptions.A",
         "EvilReprOptions.A | EvilReprOptions.B",
         "LyingReprOptions.A | LyingReprOptions.B",
+        "AStrEnum.A",
+        "AnIntEnum.A",
+        "AnIntFlag.A | AnIntFlag.B",
+        "AnIntFlag(0)",
+        "AnIntFlag(9)",
+        "NonIdentifierEnum['a b']",
+        "re.ASCII|re.IGNORECASE",
     ],
 )
 def test_pretty_prints_enums_as_code(rep):
@@ -902,3 +926,18 @@ def test_get_span_comment_skips_already_commented():
     # Should return None because the span is already in _commented_spans
     result = _get_span_comment(p, arg_labels, "arg[0]")
     assert result is None
+
+
+@dataclass
+class DataclassWithPseudoFields:
+    x: int
+    init_var: InitVar[int]
+    unset_class_var: ClassVar[int]
+    class_var: ClassVar[int] = 3
+
+
+def test_pretty_ignores_dataclass_pseudo_fields():
+    assert (
+        pretty.pretty(DataclassWithPseudoFields(1, 2))
+        == "DataclassWithPseudoFields(x=1)"
+    )
