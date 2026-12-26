@@ -11,7 +11,7 @@
 import re
 import string
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from typing import Any, TypeAlias, Union
@@ -38,20 +38,23 @@ from hypothesis.strategies import emails
 AnyField: TypeAlias = Union[dm.Field, df.Field]  # noqa: UP007
 
 
-def numeric_bounds_from_validators(
-    field, min_value=float("-inf"), max_value=float("inf")
-):
+def get_limit(validator):
+    limit = validator.limit_value
+    return limit() if callable(limit) else limit
+
+
+def bounds_from_validators(field, min_value=float("-inf"), max_value=float("inf")):
     for v in field.validators:
         if isinstance(v, django.core.validators.MinValueValidator):
-            min_value = max(min_value, v.limit_value)
+            min_value = max(min_value, get_limit(v))
         elif isinstance(v, django.core.validators.MaxValueValidator):
-            max_value = min(max_value, v.limit_value)
+            max_value = min(max_value, get_limit(v))
     return min_value, max_value
 
 
 def integers_for_field(min_value, max_value):
     def inner(field):
-        return st.integers(*numeric_bounds_from_validators(field, min_value, max_value))
+        return st.integers(*bounds_from_validators(field, min_value, max_value))
 
     return inner
 
@@ -86,17 +89,15 @@ _global_field_lookup: _FieldLookUpType = {
     dm.PositiveSmallIntegerField: integers_for_field(0, 32767),
     dm.PositiveBigIntegerField: integers_for_field(0, 9223372036854775807),
     dm.BooleanField: st.booleans(),
-    dm.DateField: st.dates(),
     dm.EmailField: emails(),
     dm.FloatField: st.floats(),
     dm.NullBooleanField: st.one_of(st.none(), st.booleans()),
     dm.URLField: urls(),
     dm.UUIDField: st.uuids(),
-    df.DateField: st.dates(),
     df.DurationField: st.timedeltas(),
     df.EmailField: emails(),
     df.FloatField: lambda field: st.floats(
-        *numeric_bounds_from_validators(field), allow_nan=False, allow_infinity=False
+        *bounds_from_validators(field), allow_nan=False, allow_infinity=False
     ),
     df.IntegerField: integers_for_field(-2147483648, 2147483647),
     df.NullBooleanField: st.one_of(st.none(), st.booleans()),
@@ -121,17 +122,24 @@ def register_for(field_type):
     return inner
 
 
+@register_for(dm.DateField)
+@register_for(df.DateField)
+def _for_date(field):
+    return st.dates(*bounds_from_validators(field, date.min, date.max))
+
+
 @register_for(dm.DateTimeField)
 @register_for(df.DateTimeField)
 def _for_datetime(field):
     if getattr(django.conf.settings, "USE_TZ", False):
         # avoid https://code.djangoproject.com/ticket/35683
+        min_value = datetime.min.replace(tzinfo=timezone.utc) + timedelta(days=1)
+        max_value = datetime.max.replace(tzinfo=timezone.utc) - timedelta(days=1)
         return st.datetimes(
-            min_value=datetime.min + timedelta(days=1),
-            max_value=datetime.max - timedelta(days=1),
+            *bounds_from_validators(field, min_value, max_value),
             timezones=timezones(),
         )
-    return st.datetimes()
+    return st.datetimes(*bounds_from_validators(field, datetime.min, datetime.max))
 
 
 def using_sqlite():
@@ -210,12 +218,21 @@ def _for_form_ip(field):
 @register_for(dm.DecimalField)
 @register_for(df.DecimalField)
 def _for_decimal(field):
-    min_value, max_value = numeric_bounds_from_validators(field)
-    bound = Decimal(10**field.max_digits - 1) / (10**field.decimal_places)
+    min_value, max_value = bounds_from_validators(field)
+    places = field.decimal_places
+    if field.max_digits is not None:
+        # The limit on digits includes any decimal places, so if that's not
+        # specified we stick to integers.
+        places = places or 0
+        bound = Decimal(10**field.max_digits - 1) / (10**places)
+        min_value = max(min_value, -bound)
+        max_value = min(max_value, bound)
     return st.decimals(
-        min_value=max(min_value, -bound),
-        max_value=min(max_value, bound),
-        places=field.decimal_places,
+        min_value=None if min_value == float("-inf") else min_value,
+        max_value=None if max_value == float("inf") else max_value,
+        allow_nan=False,
+        allow_infinity=False,
+        places=places,
     )
 
 
@@ -224,9 +241,10 @@ def length_bounds_from_validators(field):
     max_size = field.max_length
     for v in field.validators:
         if isinstance(v, django.core.validators.MinLengthValidator):
-            min_size = max(min_size, v.limit_value)
+            min_size = max(min_size, get_limit(v))
         elif isinstance(v, django.core.validators.MaxLengthValidator):
-            max_size = min(max_size or v.limit_value, v.limit_value)
+            limit = get_limit(v)
+            max_size = min(max_size or limit, limit)
     return min_size, max_size
 
 
