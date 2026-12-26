@@ -1718,8 +1718,18 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
             params = {}
 
         # Pydantic, msgspec, etc. describe their arguments with a __signature__, where
-        # a default might be a placeholder which is not valid as an argument.
-        placeholder_defaults = getattr(thing, "__signature__", None) is not None
+        # a default might be a placeholder which is not valid as an argument.  The
+        # placeholders for default factories of dataclasses and attrs classes are
+        # valid, but would be confusing to report.
+        has_placeholder_defaults = getattr(thing, "__signature__", None) is not None
+        placeholders = [
+            f.name
+            for f in (
+                dataclasses.fields(thing) if dataclasses.is_dataclass(thing) else ()
+            )
+            if f.default_factory is not dataclasses.MISSING
+        ]
+        attrs_nothing = getattr(sys.modules.get("attr"), "NOTHING", Parameter.empty)
         posonly_args = []
         kwargs = {}
         for k, p in params.items():
@@ -1730,7 +1740,11 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
             ):
                 ps = from_type_guarded(hints[k])
                 if p.default is not Parameter.empty and ps is not ...:
-                    if not placeholder_defaults:
+                    if not (
+                        has_placeholder_defaults
+                        or k in placeholders
+                        or p.default is attrs_nothing
+                    ):
                         ps = just(p.default) | ps
                     elif p.kind is not Parameter.POSITIONAL_ONLY:
                         ps = just(OmitArgument) | ps
