@@ -1720,15 +1720,9 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
         # Pydantic, msgspec, etc. describe their arguments with a __signature__, where
         # a default might be a placeholder which is not valid as an argument.
         placeholder_defaults = getattr(thing, "__signature__", None) is not None
-        # pyrefly: ignore [missing-attribute]
-        undefined = getattr(
-            sys.modules.get("pydantic_core"), "PydanticUndefined", Parameter.empty
-        )
         posonly_args = []
         kwargs = {}
         for k, p in params.items():
-            if p.default is undefined:
-                p = p.replace(default=Parameter.empty)
             if (
                 p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
                 and k in hints

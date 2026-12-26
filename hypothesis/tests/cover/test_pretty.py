@@ -56,6 +56,7 @@ from dataclasses import InitVar, dataclass, field
 from enum import Enum, Flag, IntEnum, IntFlag
 from functools import partial
 from typing import ClassVar
+from unittest.mock import Mock
 
 import pytest
 
@@ -941,3 +942,7 @@ def test_pretty_ignores_dataclass_pseudo_fields():
         pretty.pretty(DataclassWithPseudoFields(1, 2))
         == "DataclassWithPseudoFields(x=1)"
     )
+
+
+def test_pretty_prints_mocks():
+    assert pretty.pretty(Mock(name="a_mock")).startswith("<Mock name='a_mock' id=")

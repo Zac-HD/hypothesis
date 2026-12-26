@@ -19,6 +19,7 @@ Failures which were hidden, or reported incorrectly:
   values.
 - Members of enums which are also strings or integers, such as :class:`python:enum.StrEnum`,
   are now shown as valid code like ``Color.RED``, as for other enums.
+- :class:`~python:unittest.mock.Mock` objects were shown as an empty string.
 - :ref:`Observability <observability>` could fail a passing test which used an object
   with unset fields, or run out of memory for a :class:`~python:unittest.mock.Mock`.
 

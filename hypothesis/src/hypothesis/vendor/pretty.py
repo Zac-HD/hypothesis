@@ -66,6 +66,7 @@ import ast
 import dataclasses
 import datetime
 import enum
+import inspect
 import re
 import struct
 import sys
@@ -311,11 +312,12 @@ class RepresentationPrinter:
 
                 # Look for the _repr_pretty_ method which allows users
                 # to define custom pretty printing.
-                # Some objects automatically create any requested
-                # attribute. Try to ignore most of them by checking for
-                # callability.
+                # Some objects, such as mocks, automatically create any
+                # requested attribute, so check that it really exists.
                 pretty_method = _safe_getattr(obj, "_repr_pretty_", None)
-                if callable(pretty_method):
+                if callable(pretty_method) and (
+                    inspect.getattr_static(obj, "_repr_pretty_", None) is not None
+                ):
                     return pretty_method(self, cycle)
 
                 # Check for object-specific printers which show how this
