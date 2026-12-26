@@ -1235,8 +1235,8 @@ def _repr_enum(obj: Enum, p: RepresentationPrinter, cycle: bool) -> None:
             return
     p.text(
         " | ".join(
-            f"{tname}.{x.name}" if x.name.isidentifier() else f"{tname}[{x.name!r}]"
-            for x in members
+            f"{tname}.{name}" if name.isidentifier() else f"{tname}[{name!r}]"
+            for name in (str(member.name) for member in members)
         )
     )
 
