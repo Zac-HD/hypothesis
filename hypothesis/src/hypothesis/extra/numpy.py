@@ -1421,20 +1421,27 @@ _ABSTRACT_SCALAR_DTYPES: dict[Any, st.SearchStrategy[np.dtype]] = {
 
 
 def _dtypes_from_annotation(thing):
+    # Returns a dtype, union, or strategy; whichever makes for the nicest repr.
     if get_origin(thing) is np.dtype:
         (thing,) = get_args(thing)
     if isinstance(thing, TypeVar):
         if thing.__constraints__:
-            return st.one_of(*map(_dtypes_from_annotation, thing.__constraints__))
-        thing = thing.__bound__ or Any
+            thing = Union[thing.__constraints__]  # noqa: UP007
+        else:
+            thing = thing.__bound__ or Any
     if is_a_union(thing):
-        return st.one_of(*map(_dtypes_from_annotation, get_args(thing)))
+        dtypes = [_dtypes_from_annotation(t) for t in get_args(thing)]
+        if all(isinstance(d, np.dtype) for d in dtypes):
+            return thing
+        return st.one_of(
+            *(st.just(d) if isinstance(d, np.dtype) else d for d in dtypes)
+        )
     if thing is Any:
         return scalar_dtypes()
     thing = get_origin(thing) or thing  # e.g. np.floating[Any] -> np.floating
     if thing in _ABSTRACT_SCALAR_DTYPES:
         return _ABSTRACT_SCALAR_DTYPES[thing]
-    return st.just(np.dtype(thing))
+    return np.dtype(thing)
 
 
 def _shapes_from_annotation(thing):

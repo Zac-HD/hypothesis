@@ -79,7 +79,7 @@ from functools import partial, reduce
 from io import StringIO, TextIOBase
 from math import copysign, isnan
 from operator import or_
-from typing import TYPE_CHECKING, Any, Optional, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Any, Optional, TypeAlias, TypeVar, cast
 
 if TYPE_CHECKING:
     from hypothesis.control import BuildContext
@@ -338,8 +338,9 @@ class RepresentationPrinter:
                         return printers[0](obj, self, cycle)
 
                 # Members of e.g. `class E(str, Enum)` are enum members first
+                # (we avoid isinstance(), which can raise an error for evil objects)
                 if issubclass(type(obj), Enum) and type(obj) not in self.type_pprinters:
-                    return _repr_enum(obj, self, cycle)
+                    return _repr_enum(cast(Enum, obj), self, cycle)
 
                 # Next walk the mro and check for either:
                 #   1) a registered printer

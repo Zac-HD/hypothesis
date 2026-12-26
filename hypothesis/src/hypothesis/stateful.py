@@ -82,6 +82,7 @@ if TYPE_CHECKING:
     # closure type returned by `RuleBasedStateMachine._to_test_case`
     class _StateMachineTestCase(unittest.TestCase):
         settings: ClassVar[Settings]
+        _default_settings: ClassVar[Settings]
 
         def runTest(self) -> None: ...
 

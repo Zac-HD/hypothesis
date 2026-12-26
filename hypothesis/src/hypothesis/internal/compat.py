@@ -101,7 +101,7 @@ def _get_annotations(thing: object) -> dict[str, Any]:
         return annotationlib.get_annotations(
             thing, format=annotationlib.Format.FORWARDREF
         )
-    return inspect.get_annotations(thing)  # type: ignore
+    return inspect.get_annotations(thing)
 
 
 def _get_resolvable_hints(thing: object) -> dict[str, Any]:
@@ -112,13 +112,13 @@ def _get_resolvable_hints(thing: object) -> dict[str, Any]:
     except NameError:
         pass
     # At least one of the annotations can't be resolved, so try them one by one.
-    hints = {}
+    hints: dict[str, Any] = {}
     for obj in reversed(thing.__mro__) if inspect.isclass(thing) else [thing]:
         if inspect.isclass(obj):
             globalns = getattr(sys.modules.get(obj.__module__), "__dict__", {})
             localns = dict(vars(obj))
         else:
-            globalns = getattr(inspect.unwrap(obj), "__globals__", {})
+            globalns = getattr(inspect.unwrap(obj), "__globals__", {})  # type: ignore
             localns = {}
         for name, annotation in _get_annotations(obj).items():
             stub = SimpleNamespace(__annotations__={name: annotation})

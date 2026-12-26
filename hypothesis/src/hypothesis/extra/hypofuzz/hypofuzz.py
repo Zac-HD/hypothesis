@@ -337,15 +337,16 @@ class FuzzTarget:
         arguments: list[Any] = []
 
         test = getattr(self.pytest_item, "obj", None)
+        instance = getattr(test, "__self__", None)
         if (
-            getattr(test, "__self__", None) is not None
+            instance is not None
             # don't get tricked by the .TestCase class in stateful tests;
             # that's already a standard @given test
             and not hasattr(test, "_hypothesis_state_machine_class")
         ):
             # if we're a class-based test, we need to provide `self` as the first
             # argument. This is the instance which pytest has set up fixtures on.
-            arguments.append(test.__self__)
+            arguments.append(instance)
 
         try:
             _, _, stuff = process_arguments_to_given(

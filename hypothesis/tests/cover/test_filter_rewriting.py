@@ -1049,7 +1049,7 @@ def test_timezones_strategy_classification():
     assert _timezones_kind(st.timezones()) == "aware"
     assert _timezones_kind(st.timezones(no_cache=True)) == "aware"
     assert _timezones_kind(st.timezones().filter(lambda x: True)) == "aware"
-    assert _timezones_kind(st.timezones().map(lambda x: x)) == "unknown"
+    assert _timezones_kind(st.timezones().map(str)) == "unknown"
     assert _timezones_kind(st.none() | st.timezones()) == "unknown"
 
 

@@ -214,7 +214,7 @@ class Phase(Enum):
 class HealthCheckMeta(EnumMeta):
     def __iter__(cls: type[T]) -> Iterator[T]:
         deprecated = (HealthCheck.return_value, HealthCheck.not_a_test_method)
-        return iter(x for x in super().__iter__() if x not in deprecated)
+        return (x for x in EnumMeta.__iter__(cls) if x not in deprecated)
 
 
 @unique
