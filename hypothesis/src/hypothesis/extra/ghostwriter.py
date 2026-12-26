@@ -603,7 +603,8 @@ def _assert_eq(style: str, a: str, b: str) -> str:
 def _imports_for_object(obj):
     """Return the imports for `obj`, which may be empty for e.g. lambdas"""
     if type(obj) is getattr(types, "UnionType", object()):
-        return {mod for mod, _ in set().union(*map(_imports_for_object, obj.__args__))}
+        imports = set().union(*map(_imports_for_object, obj.__args__))
+        return {imp if isinstance(imp, str) else imp[0] for imp in imports}
     if isinstance(obj, (re.Pattern, re.Match)):
         return {"re"}
     if isinstance(obj, st.SearchStrategy):
@@ -654,6 +655,14 @@ def _imports_for_strategy(strategy):
         # If we have a lazy from_type strategy, because unwrapping it gives us an
         # error or invalid syntax, import that type and we're done.
         if re.match(r"from_(type|regex)\(", repr(strategy)):
+            for arg in strategy._LazyStrategy__args:
+                # The repr may refer to a type, or the arguments of a parametrized
+                # type, by its full dotted name, so we need to import modules too.
+                if get_args(arg):
+                    if annotation := _parameter_to_annotation(arg):
+                        imports |= annotation.imports
+                elif f"({getattr(arg, '__module__', None)}." in repr(strategy):
+                    imports.add(arg.__module__)
             return imports
         elif _get_module(strategy.function).startswith("hypothesis.extra."):
             module = _get_module(strategy.function).replace("._array_helpers", ".numpy")
@@ -747,7 +756,11 @@ def _valid_syntax_repr(strategy):
         compile(r, "<string>", "eval")
         # Finally, try to work out the imports we need for builds(), .map(),
         # .filter(), and .flatmap() to work without NameError
-        imports = {i for i in _imports_for_strategy(strategy) if i[1] in r}
+        imports = {
+            imp
+            for imp in _imports_for_strategy(strategy)
+            if (f"{imp}." if isinstance(imp, str) else imp[1]) in r
+        }
         return imports, r
     except (SyntaxError, RecursionError, InvalidArgument):
         return set(), "nothing()"

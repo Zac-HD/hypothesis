@@ -15,6 +15,7 @@ import enum
 import functools
 import inspect
 import json
+import logging
 import operator
 import re
 import socket
@@ -23,7 +24,7 @@ import sys
 import time
 import unittest
 import unittest.mock
-from collections.abc import KeysView, Sequence, Sized, ValuesView
+from collections.abc import KeysView, Mapping, Sequence, Sized, ValuesView
 from decimal import Decimal
 from pathlib import Path
 from textwrap import dedent
@@ -230,12 +231,32 @@ def test_imports_types_nested_in_collections(func):
     run_ghostwritten_tests(ghostwriter.fuzz(func))
 
 
+def stdlib_non_resolvable_arg(x: logging.Logger) -> None:
+    pass
+
+
 def optional_non_resolvable_arg(x: NotResolvable | None) -> None:
     pass
 
 
+def nested_union_non_resolvable_arg(x: list[NotResolvable | None] | None) -> None:
+    pass
+
+
+def mapping_to_non_resolvable_arg(x: Mapping[str, NotResolvable]) -> None:
+    pass
+
+
 @pytest.mark.parametrize("annotate", [True, False])
-@pytest.mark.parametrize("func", [optional_non_resolvable_arg])
+@pytest.mark.parametrize(
+    "func",
+    [
+        stdlib_non_resolvable_arg,
+        optional_non_resolvable_arg,
+        nested_union_non_resolvable_arg,
+        mapping_to_non_resolvable_arg,
+    ],
+)
 def test_non_resolvable_types_are_valid_expressions(func, annotate):
     source_code = ghostwriter.fuzz(func, annotate=annotate)
     assert "st.from_type(" in source_code
