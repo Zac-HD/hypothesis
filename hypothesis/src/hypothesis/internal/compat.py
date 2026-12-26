@@ -97,11 +97,9 @@ def _hint_and_args(x):
 
 
 def _get_annotations(thing: object) -> dict[str, Any]:
-    if sys.version_info >= (3, 14):
-        return annotationlib.get_annotations(
-            thing, format=annotationlib.Format.FORWARDREF
-        )
-    return inspect.get_annotations(thing)
+    if sys.version_info < (3, 14):
+        return inspect.get_annotations(thing)
+    return annotationlib.get_annotations(thing, format=annotationlib.Format.FORWARDREF)
 
 
 def _get_resolvable_hints(thing: object) -> dict[str, Any]:

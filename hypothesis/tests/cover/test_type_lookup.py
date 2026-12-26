@@ -484,12 +484,14 @@ class PlaceholderDefault:
 
     __signature__ = Signature(
         [
+            P("z", P.POSITIONAL_ONLY, annotation=int, default="<factory>"),
             P("a", P.KEYWORD_ONLY, annotation=int),
             P("b", P.KEYWORD_ONLY, annotation=list[int], default="<factory>"),
         ]
     )
 
-    def __init__(self, **kwargs):
+    def __init__(self, z=0, /, **kwargs):
+        assert isinstance(z, int)
         self.used_default = "b" not in kwargs
         self.b = kwargs.get("b", [])
 

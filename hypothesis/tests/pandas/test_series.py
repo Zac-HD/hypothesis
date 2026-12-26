@@ -350,7 +350,10 @@ def test_out_of_bounds_times_are_an_error(elements, dtype):
         check_can_generate_examples(pdst.series(elements=elements, dtype=dtype))
 
 
-@pytest.mark.skipif(pd.__version__[0] != "1", reason="unit is not supported")
-def test_can_use_units_coarser_than_a_day():
-    series = pdst.series(elements=st.just(dt.datetime(2020, 5, 5)), dtype="M8[M]")
-    assert_all_examples(series, lambda s: (s == np.datetime64("2020-05-01")).all())
+@pytest.mark.parametrize("unit", ["ns", "M"])
+def test_can_use_in_bounds_datetimes(unit):
+    if unit == "M" and pd.__version__[0] != "1":
+        pytest.skip("unit is not supported")
+    value = dt.datetime(2020, 5, 1)
+    series = pdst.series(elements=st.just(value), dtype=f"M8[{unit}]")
+    assert_all_examples(series, lambda s: (s == value).all())

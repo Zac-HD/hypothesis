@@ -257,6 +257,13 @@ def test_decimal_bounds_use_registered_strategy():
         assert_all_examples(s, lambda x: x in (2, 3))
 
 
+def test_bounds_use_strategy_registered_for_newtype():
+    Price = NewType("Price", Decimal)
+    with temp_registered(Price, st.sampled_from([Decimal(1), Decimal(2)])):
+        s = st.from_type(Annotated[Price, at.Gt(1)])
+        assert_all_examples(s, lambda x: x == 2)
+
+
 @pytest.mark.parametrize(
     "type_,predicate",
     [

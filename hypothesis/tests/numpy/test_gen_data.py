@@ -1459,3 +1459,9 @@ def test_can_use_datetime_module_elements(unit, kind, elements):
 def test_unrepresentable_datetime_module_elements_are_an_error(dtype, elements):
     with pytest.raises(InvalidArgument, match="cannot be represented as dtype"):
         check_can_generate_examples(nps.arrays(dtype, 1, elements=elements))
+
+
+def test_numpy_timedelta_elements_which_lose_precision_are_an_error():
+    elements = st.just(np.timedelta64(1500, "ms"))
+    with pytest.raises(InvalidArgument, match="cannot be represented"):
+        check_can_generate_examples(nps.arrays("m8[s]", 1, elements=elements))
