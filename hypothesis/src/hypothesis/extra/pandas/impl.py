@@ -12,7 +12,7 @@ from collections import OrderedDict, abc
 from collections.abc import Sequence
 from copy import copy
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Generic, Union
 
 import numpy as np
@@ -140,6 +140,10 @@ def integer_na_dtype(dtype):
     return {t.name: t() for t in _get_subclasses()}.get(dtype, dtype)
 
 
+def is_missing(value):
+    return pandas.api.types.is_scalar(value) and pandas.isna(value)
+
+
 @check_function
 def elements_and_dtype(elements, dtype, source=None):
     if source is None:
@@ -221,15 +225,32 @@ def elements_and_dtype(elements, dtype, source=None):
         def convert_element(value):
             if is_na_dtype and value is None:
                 return None
+            if dtype.kind == "U" and is_missing(value):
+                # Numpy would convert this to e.g. the string "None"
+                return value
 
+            name = f"draw({prefix}elements)"
             try:
-                return np.array([value], dtype=dtype)[0]
+                result = np.array([value], dtype=dtype)[0]
             except (TypeError, ValueError, OverflowError):
-                name = f"draw({prefix}elements)"
                 raise InvalidArgument(
                     f"Cannot convert {name}={value!r} of type "
                     f"{type(value).__name__} to dtype {dtype.str}"
                 ) from None
+
+            if dtype.kind in "mM" and isinstance(value, (date, timedelta)):
+                # Numpy silently wraps around on overflow
+                if isinstance(value, timedelta):
+                    day = np.timedelta64(value.days, "D")
+                else:
+                    day = np.datetime64(value).astype("datetime64[D]")
+                if result.astype(day.dtype) != day:
+                    raise InvalidArgument(
+                        f"{name}={value!r} is out of bounds for dtype {dtype.str}. "
+                        "Consider passing min_value and max_value to your elements "
+                        "strategy, or using a dtype with a coarser unit."
+                    )
+            return result
 
         elements = elements.map(convert_element)
     assert elements is not None
