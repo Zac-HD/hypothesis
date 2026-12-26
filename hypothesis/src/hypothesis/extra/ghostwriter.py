@@ -184,16 +184,6 @@ def _check_except(except_: Except) -> tuple[type[Exception], ...]:
     return (except_,)
 
 
-def _check_not_async_generator(func: Callable) -> None:
-    if inspect.isasyncgenfunction(func):
-        raise InvalidArgument(
-            f"Can't write a property-based test for the async generator function "
-            f"{_get_qualname(func, include_module=True)}, because calling it does "
-            "not run any of its code.  Try testing an async function which "
-            "consumes the generator instead."
-        )
-
-
 def _exception_string(except_: tuple[type[Exception], ...]) -> tuple[ImportSet, str]:
     if not except_:
         return set(), ""
@@ -266,10 +256,6 @@ def _strip_typevars(type_):
         if {type(a) for a in get_args(type_)} == {TypeVar}:
             return get_origin(type_)
     return type_
-
-
-def _has_enum_literal(type_: Any) -> bool:
-    return isinstance(type_, enum.Enum) or any(map(_has_enum_literal, get_args(type_)))
 
 
 def _strategy_for(param: inspect.Parameter, docstring: str) -> st.SearchStrategy:
@@ -589,16 +575,12 @@ def _get_strategies(
                 # e.g. from_type(Hashable) is OK but the unwrapped repr is not
                 v = LazyStrategy(st.from_type, (hints[k],), {})
                 # and neither is e.g. from_type(Literal[AnEnum.a]), so write it out
-                if (
-                    _valid_syntax_repr(v)[1] == "nothing()"
-                    and _has_enum_literal(hints[k])
-                    and (annotation := _parameter_to_annotation(hints[k]))
+                if re.search(r"Literal\[[^]]*<", repr(v)) and (
+                    annotation := _parameter_to_annotation(hints[k])
                 ):
+                    force_repr = f"from_type({annotation.type_name})"
                     v = LazyStrategy(
-                        st.from_type,
-                        (hints[k],),
-                        {},
-                        force_repr=f"from_type({annotation.type_name})",
+                        st.from_type, (hints[k],), {}, force_repr=force_repr
                     )
             if k in given_strategies:
                 given_strategies[k] |= v
@@ -625,11 +607,7 @@ def _imports_for_object(obj):
     """Return the imports for `obj`, which may be empty for e.g. lambdas"""
     if type(obj) is getattr(types, "UnionType", object()):
         imports = set().union(*map(_imports_for_object, obj.__args__))
-        # The repr uses dotted names, except for NoneType as an argument to a member.
-        return {
-            imp if isinstance(imp, str) or imp[1] == "NoneType" else imp[0]
-            for imp in imports
-        }
+        return {imp if isinstance(imp, str) else imp[0] for imp in imports}
     if isinstance(obj, (re.Pattern, re.Match)):
         return {"re"}
     if isinstance(obj, st.SearchStrategy):
@@ -681,13 +659,11 @@ def _imports_for_strategy(strategy):
         # error or invalid syntax, import that type and we're done.
         if re.match(r"from_(type|regex)\(", repr(strategy)):
             for arg in strategy._LazyStrategy__args:
-                # The repr may refer to a type, or the arguments of a parametrized
-                # type, by its full dotted name, so we need to import modules too.
-                if get_args(arg):
-                    if annotation := _parameter_to_annotation(arg):
-                        imports |= annotation.imports
-                elif f"({getattr(arg, '__module__', None)}." in repr(strategy):
+                # The repr may use full dotted names, so import those modules too.
+                if f"({getattr(arg, '__module__', None)}." in repr(strategy):
                     imports.add(arg.__module__)
+                if get_args(arg) and (annotation := _parameter_to_annotation(arg)):
+                    imports |= annotation.imports
             return imports
         elif _get_module(strategy.function).startswith("hypothesis.extra."):
             module = _get_module(strategy.function).replace("._array_helpers", ".numpy")
@@ -859,11 +835,7 @@ def _write_call(
     The fancy part is that we'll check the docstring for any known exceptions
     which `func` might raise, and catch-and-reject on them... *unless* they're
     subtypes of `except_`, which will be handled in an outer try-except block.
-
-    Calls to async functions are wrapped in `asyncio.run()`, because otherwise the
-    body of `func` would never be executed and so the test could never fail.
     """
-    _check_not_async_generator(func)
     args = ", ".join(
         (
             (v or p.name)
@@ -874,6 +846,7 @@ def _write_call(
     )
     call = f"{_get_qualname(func, include_module=True)}({args})"
     if inspect.iscoroutinefunction(func):
+        # otherwise we would never run the body of `func`, so could never fail
         call = f"asyncio.run({call})"
     if assign:
         call = f"{assign} = {call}"
@@ -1088,22 +1061,20 @@ def _parameter_to_annotation(parameter: Any) -> _AnnotationData | None:
         return _parameter_to_annotation(forwarded_value)
 
     if isinstance(parameter, enum.Enum):
-        cls = _parameter_to_annotation(type(parameter))
-        assert cls is not None
-        return _AnnotationData(f"{cls.type_name}.{parameter.name}", cls.imports)
+        cls = type(parameter)
+        type_name = f"{_get_qualname(cls, include_module=True)}.{parameter.name}"
+        return _AnnotationData(type_name, {_get_module(cls)})
 
     if is_typing_literal(parameter):
-        return _join_generics(
-            ("typing.Literal", {"typing"}),
+        args = [
             (
-                (
-                    _parameter_to_annotation(arg)
-                    if isinstance(arg, enum.Enum)
-                    else _AnnotationData(repr(arg), set())
-                )
-                for arg in get_args(parameter)
-            ),
-        )
+                _parameter_to_annotation(arg)
+                if isinstance(arg, enum.Enum)
+                else _AnnotationData(repr(arg), set())
+            )
+            for arg in get_args(parameter)
+        ]
+        return _join_generics(("typing.Literal", {"typing"}), args)
 
     # The type parameters of e.g. `def f[T](x: T)` can't be accessed from elsewhere.
     if (
@@ -1377,13 +1348,6 @@ def magic(
                 )
             parts.append(msg)
 
-    for name, func in sorted(by_name.items()):
-        # Passing an async generator function directly is an error, but we don't
-        # want one of them to prevent us from testing the rest of a module.
-        if inspect.isasyncgenfunction(func) and func not in modules_or_functions:
-            del by_name[name]
-            parts.append(f"# Skipped {name}, because it is an async generator function")
-
     if not by_name:
         return "\n\n".join(parts)
 
@@ -1416,9 +1380,7 @@ def magic(
                             sys.modules[_get_module(by_name[name])],
                             inverse_name,
                         )
-                        # we want to skip if either of these fail
-                        _get_params(other_func)
-                        _check_not_async_generator(other_func)
+                        _get_params(other_func)  # we want to skip if this fails
                     except Exception:
                         pass
                     else:

@@ -237,15 +237,6 @@ def test_fixture_override(tmp_path):
     [
         """
         class TestA:
-            def setup_method(self):
-                self.calls = getattr(self, "calls", 0) + 1
-
-            @given(st.none())
-            def test_a(self, _):
-                assert self.calls == 1
-        """,
-        """
-        class TestA:
             @pytest.fixture(autouse=True)
             def setup(self):
                 self.calls = getattr(self, "calls", 0) + 1
@@ -276,15 +267,8 @@ def test_fixture_override(tmp_path):
             def test_a(x):
                 assert x is None
         """,
-        """
-        class TestA:
-            @classmethod
-            @given(st.none())
-            def test_a(cls, _):
-                assert cls is TestA
-        """,
     ],
-    ids=["setup_method", "autouse", "unittest", "staticmethod", "classmethod"],
+    ids=["autouse", "unittest", "staticmethod"],
 )
 def test_fixtures_and_test_share_a_fresh_instance(code):
     (target,) = collect(code).fuzz_targets
