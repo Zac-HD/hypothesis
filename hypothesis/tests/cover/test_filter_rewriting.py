@@ -16,7 +16,7 @@ import operator
 import re
 import sys
 from fractions import Fraction
-from functools import partial
+from functools import partial, wraps
 from sys import float_info
 
 import pytest
@@ -1375,3 +1375,43 @@ def test_numeric_filter_rewriting_is_exact_for_any_bound(data, bound, op):
             assert pred(data.draw(s))
         for value in values:
             assert permits(s.wrapped_strategy, value) == pred(value)
+
+
+@pytest.mark.parametrize(
+    "strategy, pattern",
+    [
+        (st.text("0123456789abcdef", min_size=32, max_size=32), "[0-9a-f]{2,}"),
+        (st.text(min_size=10, max_size=10), r"\S.*"),
+        (st.text(min_size=20), r"\S.*"),
+        (st.binary(min_size=8, max_size=8), rb"[^\0]"),
+    ],
+    ids=repr,
+)
+@pytest.mark.parametrize("method", ["match", "search"])
+def test_can_filter_sized_strings_by_permissive_pattern(strategy, pattern, method):
+    # this would fail a health check if we only used from_regex()
+    predicate = getattr(re.compile(pattern), method)
+    assert_all_examples(strategy.filter(predicate), predicate)
+
+
+def negate(predicate):
+    @wraps(predicate)
+    def inner(x):
+        return not predicate(x)
+
+    return inner
+
+
+def is_large(x):
+    return x > 100
+
+
+@negate
+def is_not_large(x):
+    return x > 100
+
+
+@pytest.mark.parametrize("predicate", [negate(is_large), is_not_large])
+@pytest.mark.parametrize("strategy", [st.integers(), st.floats()])
+def test_does_not_rewrite_filters_by_wrapped_functions(strategy, predicate):
+    assert_all_examples(strategy.filter(predicate), lambda x: not x > 100)
