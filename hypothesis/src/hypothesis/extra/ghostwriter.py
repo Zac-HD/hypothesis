@@ -120,7 +120,11 @@ from hypothesis.strategies._internal.strategies import (
     OneOfStrategy,
     SampledFromStrategy,
 )
-from hypothesis.strategies._internal.types import _global_type_lookup, is_generic_type
+from hypothesis.strategies._internal.types import (
+    _global_type_lookup,
+    is_generic_type,
+    is_typing_literal,
+)
 
 IMPORT_SECTION: Final = """
 # This test code was written by the `hypothesis.extra.ghostwriter` module
@@ -262,6 +266,10 @@ def _strip_typevars(type_):
         if {type(a) for a in get_args(type_)} == {TypeVar}:
             return get_origin(type_)
     return type_
+
+
+def _has_enum_literal(type_: Any) -> bool:
+    return isinstance(type_, enum.Enum) or any(map(_has_enum_literal, get_args(type_)))
 
 
 def _strategy_for(param: inspect.Parameter, docstring: str) -> st.SearchStrategy:
@@ -580,6 +588,18 @@ def _get_strategies(
             if _valid_syntax_repr(v)[1] == "nothing()" and k in hints:
                 # e.g. from_type(Hashable) is OK but the unwrapped repr is not
                 v = LazyStrategy(st.from_type, (hints[k],), {})
+                # and neither is e.g. from_type(Literal[AnEnum.a]), so write it out
+                if (
+                    _valid_syntax_repr(v)[1] == "nothing()"
+                    and _has_enum_literal(hints[k])
+                    and (annotation := _parameter_to_annotation(hints[k]))
+                ):
+                    v = LazyStrategy(
+                        st.from_type,
+                        (hints[k],),
+                        {},
+                        force_repr=f"from_type({annotation.type_name})",
+                    )
             if k in given_strategies:
                 given_strategies[k] |= v
             else:
@@ -1067,6 +1087,24 @@ def _parameter_to_annotation(parameter: Any) -> _AnnotationData | None:
                 return None
         return _parameter_to_annotation(forwarded_value)
 
+    if isinstance(parameter, enum.Enum):
+        cls = _parameter_to_annotation(type(parameter))
+        assert cls is not None
+        return _AnnotationData(f"{cls.type_name}.{parameter.name}", cls.imports)
+
+    if is_typing_literal(parameter):
+        return _join_generics(
+            ("typing.Literal", {"typing"}),
+            (
+                (
+                    _parameter_to_annotation(arg)
+                    if isinstance(arg, enum.Enum)
+                    else _AnnotationData(repr(arg), set())
+                )
+                for arg in get_args(parameter)
+            ),
+        )
+
     # The type parameters of e.g. `def f[T](x: T)` can't be accessed from elsewhere.
     if (
         isinstance(parameter, TypeVar)
@@ -1121,6 +1159,9 @@ def _parameter_to_annotation(parameter: Any) -> _AnnotationData | None:
 
     # if not generic or no generic arguments
     if origin_type is None or origin_type == parameter:
+        if hasattr(parameter, "__module__") and hasattr(parameter, "__name__"):
+            # which might not be everything before the last dot, for nested classes
+            return _AnnotationData(type_name, {_get_module(parameter)})
         return _AnnotationData(type_name, set(type_name.rsplit(".", maxsplit=1)[:-1]))
 
     arg_types = get_args(parameter)

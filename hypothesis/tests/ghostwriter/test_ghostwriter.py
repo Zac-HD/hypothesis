@@ -38,7 +38,7 @@ from decimal import Decimal
 from pathlib import Path
 from textwrap import dedent
 from types import FunctionType, ModuleType
-from typing import Annotated, Any, ForwardRef, NotRequired, TypedDict, TypeVar
+from typing import Annotated, Any, ForwardRef, Literal, NotRequired, TypedDict, TypeVar
 
 import attr
 import click
@@ -292,6 +292,25 @@ def takes_local_typevar(x: TypeVar("LocalT"), y: list[TypeVar("LocalT")]) -> Non
 @pytest.mark.parametrize("func", [takes_typevar, takes_local_typevar])
 def test_unconstrained_typevars(func):
     run_ghostwritten_tests(ghostwriter.fuzz(func))
+
+
+class HasNestedEnum:
+    class Nested(enum.Enum):
+        a = 1
+
+
+def takes_enum_literal(
+    x: Literal[AnEnum.a], y: list[Literal["b", HasNestedEnum.Nested.a, None]] | None
+) -> None:
+    assert x is AnEnum.a
+    assert y is None or set(y) <= {"b", HasNestedEnum.Nested.a, None}
+
+
+@pytest.mark.parametrize("annotate", [True, False])
+def test_enum_literals(annotate):
+    source_code = ghostwriter.fuzz(takes_enum_literal, annotate=annotate)
+    assert "nothing()" not in source_code
+    run_ghostwritten_tests(source_code)
 
 
 @pytest.mark.skipif(sys.version_info[:2] < (3, 12), reason="PEP 695 syntax")
