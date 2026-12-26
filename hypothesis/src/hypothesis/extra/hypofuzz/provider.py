@@ -25,7 +25,12 @@ from sortedcontainers import SortedList
 from hypothesis import settings
 from hypothesis.control import current_build_context
 from hypothesis.database import BackgroundWriteDatabase
-from hypothesis.extra.hypofuzz.corpus import Behavior, Choices, Corpus
+from hypothesis.extra.hypofuzz.corpus import (
+    Behavior,
+    Choices,
+    Corpus,
+    target_scores,
+)
 from hypothesis.extra.hypofuzz.database import (
     ChoicesT,
     DatabaseEvent,
@@ -666,6 +671,15 @@ class HypofuzzProvider(PrimitiveProvider):
                 choices,
             )
 
+    def _should_save_observation(self, observation: TestCaseObservation) -> bool:
+        # don't save observations for choices we loaded from the database
+        # corpus or failures. Observations are nondeterministic,
+        # (via `run_start`, but also `timing`), and will end up
+        # duplicating observations here.
+        assert observation.metadata.choice_nodes is not None
+        choices = tuple(n.value for n in observation.metadata.choice_nodes)
+        return Choices(choices) not in self._loaded_for_replay
+
     def _save_observation(
         self, observation: TestCaseObservation, *, stability: Stability | None
     ) -> None:
@@ -775,6 +789,24 @@ class HypofuzzProvider(PrimitiveProvider):
                     # execution.
                     coverage_observation = self._state.extra_queue_data["observation"]
                     consider_corpus_coverage = True
+            if (
+                "target" in self._state.extra_queue_data["reasons"]
+                and status is Status.VALID
+            ):
+                original = self._state.extra_queue_data["observation"]
+                # A score might be noisy, such as the time that something took, and
+                # we don't want to be stuck with one which was only good luck.
+                replayed_scores = target_scores(observation)
+                self.corpus.consider_targets(
+                    {
+                        label: min(score, replayed_scores[label])
+                        for label, score in target_scores(original).items()
+                        if label in replayed_scores
+                    },
+                    behaviors & self._state.extra_queue_data["behaviors"],
+                    observation=original,
+                    save_observation=self._should_save_observation(original),
+                )
             if "observation" in self._state.extra_queue_data["reasons"]:
                 self._save_observation(
                     # Use the observation from the original execution, not this
@@ -788,26 +820,23 @@ class HypofuzzProvider(PrimitiveProvider):
                 )
                 self._time_in_observation_stability += elapsed_time
 
-        elif self.corpus.would_change_coverage(behaviors, observation=observation):
+        else:
+            if self.corpus.would_improve_target(behaviors, observation=observation):
+                queue_for_stability.add("target")
             # if the replay has the same behaviors and fingerprint,
             # add to corpus on that iteration. if unstable, enqueue again to determine
             # stable vs pseudostable vs unstable (due to caching behavior etc).
             # don't add coverage to the corpus this time around. We'll do that when
             # re-executing for stability.
-            queue_for_stability.add("covering")
+            if self.corpus.would_change_coverage(behaviors, observation=observation):
+                queue_for_stability.add("covering")
 
         if consider_corpus_coverage:
-            assert coverage_observation.metadata.choice_nodes is not None
             assert self._state.extra_queue_data is not None
-            choices = tuple(n.value for n in coverage_observation.metadata.choice_nodes)
             self.corpus.consider_coverage(
                 behaviors,
                 observation=coverage_observation,
-                # don't save observations for choices we loaded from the database
-                # corpus or failures. Observations are nondeterministic,
-                # (via `run_start`, but also `timing`), and will end up
-                # duplicating observations here.
-                save_observation=Choices(choices) not in self._loaded_for_replay,
+                save_observation=self._should_save_observation(coverage_observation),
             )
             new_behavior = behaviors_before != len(self.corpus.behavior_counts)
             self.behaviors_by_origin[self._state.extra_queue_data["origin"]] += (

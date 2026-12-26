@@ -14,7 +14,7 @@ import sys
 
 import pytest
 
-from hypothesis import event, given, note, strategies as st
+from hypothesis import event, given, note, strategies as st, target
 from hypothesis.database import InMemoryExampleDatabase
 from hypothesis.extra.hypofuzz.corpus import (
     Branch,
@@ -23,6 +23,7 @@ from hypothesis.extra.hypofuzz.corpus import (
     NodesT,
     Status,
     sort_key,
+    target_scores,
 )
 from hypothesis.extra.hypofuzz.database import FailureState, HypofuzzDatabase
 from hypothesis.extra.hypofuzz.hypofuzz import FuzzTarget
@@ -251,3 +252,81 @@ def test_corpus_replaces_failure_with_smaller_one():
     ]:
         corpus.consider_failure(observation)
         assert list(failures.fetch(b"")) == [expected]
+
+
+scores = st.dictionaries(st.sampled_from(["target", "target:a"]), st.integers(-2, 2))
+
+
+@given(
+    st.lists(
+        st.tuples(
+            observations(statuses=st.sampled_from([Status.INVALID, Status.VALID])),
+            behaviors(),
+            scores,
+        )
+    )
+)
+def test_corpus_keeps_the_best_input_for_each_target(args):
+    db = HypofuzzDatabase(InMemoryExampleDatabase())
+    corpus = Corpus(database=db, database_key=b"")
+    best = {}
+    for observation, covered, scored in args:
+        # interleave these, because they share the choices in the corpus
+        corpus.consider_coverage(
+            covered, observation=observation, save_observation=False
+        )
+        corpus.consider_targets(
+            scored, covered, observation=observation, save_observation=False
+        )
+        corpus._check_invariants()
+        if observation.metadata.data_status is Status.VALID:
+            for label, score in scored.items():
+                for behavior in [None, *covered]:
+                    key = (label, behavior)
+                    best[key] = max(score, best.get(key, score))
+    assert {k: v.score for k, v in corpus.targets.items()} == best
+    assert len(set(db.corpus.fetch(b""))) == len(corpus.corpus)
+
+
+def _fuzz_for(test, db, n):
+    fuzz_target = FuzzTarget.from_hypothesis_test(test, database=HypofuzzDatabase(db))
+    fuzz_target._enter_fixtures()
+    for _ in range(n):
+        fuzz_target.run_one()
+    return fuzz_target.provider.corpus
+
+
+def test_climbs_towards_better_scores_and_remembers_them():
+    @given(st.lists(st.integers(0, 100), max_size=40))
+    def test_a(ls):
+        target(sum(ls))
+
+    db = InMemoryExampleDatabase()
+    best = _fuzz_for(test_a, db, 1500).targets["target", None]
+    # we'd almost never see more than about 2200 by chance
+    assert best.score > 2700
+
+    # the best input is saved, so another worker carries on from there
+    replayed = _fuzz_for(test_a, db, 50).targets["target", None]
+    assert replayed.score >= best.score
+
+
+def test_does_not_trust_a_score_until_it_is_repeated():
+    lucky = iter([1_000_000])
+
+    @given(st.integers(0, 10))
+    def test_a(n):
+        target(next(lucky, n))
+
+    assert (
+        _fuzz_for(test_a, InMemoryExampleDatabase(), 50).targets["target", None].score
+        <= 10
+    )
+
+
+def test_target_scores_are_finite_numbers():
+    observation = minimal(observations())
+    observation.features.update(
+        {"target": 1, "target:a": 2.5, "target:b": float("nan"), "event": 3}
+    )
+    assert target_scores(observation) == {"target": 1, "target:a": 2.5}
