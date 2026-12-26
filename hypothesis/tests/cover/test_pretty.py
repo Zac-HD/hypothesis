@@ -647,7 +647,7 @@ class AnEnum(Enum):
     SOME_MEMBER = 1
 
 
-class AStrEnum(str, Enum):
+class AStrEnum(str, Enum):  # noqa: UP042
     A = "a"
 
 

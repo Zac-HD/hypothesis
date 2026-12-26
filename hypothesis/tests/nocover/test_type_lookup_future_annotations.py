@@ -58,7 +58,7 @@ def test_error_names_the_unresolvable_keys_of_typed_dict():
         a: int
         b: NotDefined  # noqa: F821
 
-    with pytest.raises(InvalidArgument, match="Could not resolve .* for 'b'"):
+    with pytest.raises(InvalidArgument, match=r"Could not resolve .* for 'b'"):
         check_can_generate_examples(st.from_type(D))
 
 
