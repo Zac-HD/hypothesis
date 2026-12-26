@@ -230,6 +230,19 @@ def test_imports_types_nested_in_collections(func):
     run_ghostwritten_tests(ghostwriter.fuzz(func))
 
 
+def optional_non_resolvable_arg(x: NotResolvable | None) -> None:
+    pass
+
+
+@pytest.mark.parametrize("annotate", [True, False])
+@pytest.mark.parametrize("func", [optional_non_resolvable_arg])
+def test_non_resolvable_types_are_valid_expressions(func, annotate):
+    source_code = ghostwriter.fuzz(func, annotate=annotate)
+    assert "st.from_type(" in source_code
+    # Constructing a from_type() strategy is fine even if we can't resolve it.
+    get_test_function(source_code)
+
+
 def test_socket_module():
     source_code = ghostwriter.magic(socket)
     exec(source_code, {})
