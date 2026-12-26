@@ -578,12 +578,12 @@ def fixed_dictionaries(
     """Generates a dictionary of the same type as mapping with a fixed set of
     keys mapping to strategies. ``mapping`` must be a dict subclass.
 
-    Generated values have all keys present in mapping, in iteration order,
-    with the corresponding values drawn from mapping[key].
+    Generated values have all keys present in mapping, with the corresponding
+    values drawn from mapping[key].
 
     If ``optional`` is passed, the generated value *may or may not* contain each
     key from ``optional`` and a value drawn from the corresponding strategy.
-    Generated values may contain optional keys in an arbitrary order.
+    Generated values may contain their keys in an arbitrary order.
 
     Examples from this strategy shrink by shrinking each individual value in
     the generated dictionary, and omitting optional key-value pairs.
