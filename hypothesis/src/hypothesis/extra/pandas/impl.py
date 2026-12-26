@@ -140,10 +140,6 @@ def integer_na_dtype(dtype):
     return {t.name: t() for t in _get_subclasses()}.get(dtype, dtype)
 
 
-def is_missing(value):
-    return pandas.api.types.is_scalar(value) and pandas.isna(value)
-
-
 @check_function
 def elements_and_dtype(elements, dtype, source=None):
     if source is None:
@@ -225,7 +221,7 @@ def elements_and_dtype(elements, dtype, source=None):
         def convert_element(value):
             if is_na_dtype and value is None:
                 return None
-            if dtype.kind == "U" and is_missing(value):
+            if dtype.kind == "U" and pandas.isna(value) is True:
                 # Numpy would convert this to e.g. the string "None"
                 return value
 
@@ -239,12 +235,9 @@ def elements_and_dtype(elements, dtype, source=None):
                 ) from None
 
             if dtype.kind in "mM" and isinstance(value, (date, timedelta)):
-                # Numpy silently wraps around on overflow
-                if isinstance(value, timedelta):
-                    day = np.timedelta64(value.days, "D")
-                else:
-                    day = np.datetime64(value).astype("datetime64[D]")
-                if result.astype(day.dtype) != day:
+                # Numpy silently wraps around on overflow, by much more than a year
+                days = np.array([value], dtype=f"{dtype.kind}8[D]")[0]
+                if abs(result.astype(days.dtype) - days) > np.timedelta64(366, "D"):
                     raise InvalidArgument(
                         f"{name}={value!r} is out of bounds for dtype {dtype.str}. "
                         "Consider passing min_value and max_value to your elements "

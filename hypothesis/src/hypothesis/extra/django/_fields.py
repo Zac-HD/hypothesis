@@ -21,6 +21,9 @@ from django import forms as df
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.validators import (
+    BaseValidator,
+    MaxValueValidator,
+    MinValueValidator,
     validate_ipv4_address,
     validate_ipv6_address,
     validate_ipv46_address,
@@ -45,9 +48,12 @@ def get_limit(validator):
 
 def bounds_from_validators(field, min_value=float("-inf"), max_value=float("inf")):
     for v in field.validators:
-        if isinstance(v, django.core.validators.MinValueValidator):
+        # Subclasses can redefine what it means to compare a value to the limit
+        if getattr(type(v), "clean", None) is not BaseValidator.clean:
+            continue
+        if type(v).compare is MinValueValidator.compare:
             min_value = max(min_value, get_limit(v))
-        elif isinstance(v, django.core.validators.MaxValueValidator):
+        elif type(v).compare is MaxValueValidator.compare:
             max_value = min(max_value, get_limit(v))
     return min_value, max_value
 

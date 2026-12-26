@@ -197,12 +197,13 @@ def test_resolves_abstract_scalar_types(typ, kinds):
 
 
 @pytest.mark.parametrize("ndim", [0, 1, 2, 3])
-def test_resolves_ndarray_with_fixed_dimensions(ndim):
-    shape = tuple[(int,) * ndim]
-    assert_simple_property(
-        st.from_type(np.ndarray[shape, np.dtype[np.float64]]),
-        lambda arr: arr.ndim == ndim,
-    )
+@pytest.mark.parametrize("args", [(), (np.dtype[np.float64],)])
+def test_resolves_ndarray_with_fixed_dimensions(ndim, args):
+    try:
+        annotation = np.ndarray[(tuple[(int,) * ndim], *args)]
+    except TypeError:
+        pytest.skip("this version of numpy requires a dtype argument")
+    assert_simple_property(st.from_type(annotation), lambda arr: arr.ndim == ndim)
 
 
 def test_resolves_ndarray_with_variable_dimensions():

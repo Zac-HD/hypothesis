@@ -1433,9 +1433,7 @@ def _dtypes_from_annotation(thing):
         dtypes = [_dtypes_from_annotation(t) for t in get_args(thing)]
         if all(isinstance(d, np.dtype) for d in dtypes):
             return thing
-        return st.one_of(
-            *(st.just(d) if isinstance(d, np.dtype) else d for d in dtypes)
-        )
+        return st.one_of(st.just(d) if isinstance(d, np.dtype) else d for d in dtypes)
     if thing is Any:
         return scalar_dtypes()
     thing = get_origin(thing) or thing  # e.g. np.floating[Any] -> np.floating
@@ -1549,11 +1547,13 @@ def _from_type(thing: type[Ex]) -> st.SearchStrategy[Ex] | None:
     # note: get_origin(np.typing.NDArray[np.int64]) is np.ndarray in numpy < 2.5.0,
     # but is np.typing.NDArray in numpy >= 2.5.0. Support both here.
     if origin in [np.typing.NDArray, np.ndarray, _SupportsArray]:
-        # The args may be (), (dtype,), or for ndarray only (shape, dtype)
-        assert len(args) <= 2
-        dtypes = _dtypes_from_annotation(args[-1] if args else Any)
-        shapes = _shapes_from_annotation(args[0] if len(args) == 2 else Any)
-        return arrays(dtypes, shapes)  # type: ignore[return-value]
+        # The args may be (), (dtype,), or for ndarray only (shape,) or (shape, dtype)
+        if len(args) == 1:
+            args = (*args, Any) if get_origin(args[0]) is tuple else (Any, *args)
+        shape, dtype = args or (Any, Any)
+        return arrays(  # type: ignore[return-value]
+            _dtypes_from_annotation(dtype), _shapes_from_annotation(shape)
+        )
 
     # We didn't find a type to resolve, continue
     return None

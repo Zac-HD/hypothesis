@@ -30,7 +30,11 @@ from hypothesis.extra.django import (
     register_field_strategy,
 )
 
-from tests.common.debug import check_can_generate_examples, find_any
+from tests.common.debug import (
+    assert_all_examples,
+    check_can_generate_examples,
+    find_any,
+)
 from tests.django.toystore.models import Company
 
 
@@ -129,6 +133,15 @@ class TestFieldLookupEdgeCases(TestCase):
         ):
             field = df.DecimalField(**kwargs)
             field.clean(data.draw(from_field(field)))
+
+    def test_ignores_limit_of_validator_with_custom_comparison(self):
+        class MinYear(MinValueValidator):
+            def compare(self, a, b):
+                return a.year < b
+
+        for field in (dm.DateField, df.DateField):
+            strategy = from_field(field(validators=[MinYear(1000)]))
+            assert_all_examples(strategy, lambda x: x.year >= 1000)
 
     @given(st.data())
     def test_callable_validator_limits(self, data):
