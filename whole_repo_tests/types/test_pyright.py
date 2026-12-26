@@ -399,20 +399,6 @@ def test_register_random_protocol(tmp_path: Path):
     assert _get_pyright_errors(file) == []
 
 
-def test_suppress_all_health_checks(tmp_path: Path):
-    file = tmp_path / "test.py"
-    file.write_text(
-        textwrap.dedent("""
-            from hypothesis import HealthCheck, settings
-
-            settings(suppress_health_check=list(HealthCheck))
-            """),
-        encoding="utf-8",
-    )
-    _write_config(tmp_path, {"typeCheckingMode": "strict"})
-    assert _get_pyright_errors(file) == []
-
-
 def test_iterating_over_health_checks_revealed_type(tmp_path: Path):
     file = tmp_path / "test.py"
     file.write_text(

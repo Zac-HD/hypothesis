@@ -1154,7 +1154,10 @@ class StateForActualGivenExecution:
 
             if data.observability:
                 printer = RepresentationPrinter(context=context)
-                try:
+                # An invalid repr should only fail the test if we need it to report
+                # a failure, not merely to observe a passing one.
+                self._string_repr = f"{test.__name__}(...)"
+                with contextlib.suppress(Exception):
                     printer.repr_call(
                         test.__name__,
                         args,
@@ -1169,11 +1172,6 @@ class StateForActualGivenExecution:
                         avoid_realization=data.provider.avoid_realization,
                         known_safe_to_repr=self.known_safe_to_repr,
                     )
-                except Exception:
-                    # An invalid repr should only fail the test if we need it
-                    # to report a failure, not merely to observe a passing one.
-                    self._string_repr = f"{test.__name__}(...)"
-                else:
                     self._string_repr = printer.getvalue()
 
             try:

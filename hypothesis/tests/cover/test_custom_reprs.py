@@ -213,27 +213,22 @@ def test_invalid_call_syntax_falls_back_to_repr(snapshot):
 
 
 @dataclass
-class MutableUser:
-    name: str
-    admin: bool
+class TransformsArgument:
+    x: int
+
+    def __post_init__(self):
+        self.x -= 1
 
 
-@st.composite
-def admins(draw):
-    user = draw(st.builds(MutableUser, st.just("a"), admin=st.just(False)))
-    user.admin = True
-    return user
-
-
-def test_reports_current_fields_of_modified_dataclass():
-    @settings(phases=[Phase.generate], database=None)
-    @given(admins())
-    def inner(user):
-        assert not user.admin
+def test_reports_original_arguments_of_dataclass():
+    @settings(database=None)
+    @given(st.builds(TransformsArgument, st.integers(0, 1000)))
+    def inner(obj):
+        assert obj.x < 100
 
     with pytest.raises(AssertionError) as err:
         inner()
-    assert "MutableUser(name='a', admin=True)" in "\n".join(err.value.__notes__)
+    assert "TransformsArgument(101)" in "\n".join(err.value.__notes__)
 
 
 @dataclass

@@ -533,15 +533,6 @@ class RepresentationPrinter:
                     comments[key] = self.span_comments[span_index]
         # If there are comments, we must use our call-style repr regardless of syntax
         if not comments:
-            with suppress(Exception):
-                if (
-                    name == type(obj).__name__
-                    and _has_fields(type(obj))
-                    and _was_modified(obj, args, kwargs)
-                    and ast.parse(repr(obj))
-                ):
-                    # The original call no longer describes this object
-                    return pprint_fields(obj, self, cycle, _init_fields(type(obj)))
             key = (id(obj), id(args), id(kwargs))
             if key not in self._prefer_repr:
                 self._prefer_repr[key] = self._should_prefer_repr(
@@ -565,22 +556,21 @@ class RepresentationPrinter:
         args: Sequence[object],
         kwargs: dict[str, object],
     ) -> bool:
-        try:
+        with suppress(Exception):
             # Check whether the repr is valid syntax:
-            ast.parse(repr(obj))
+            rep = repr(obj)
+            ast.parse(rep)
             # Given that the repr is valid syntax, check the call:
             p = self._nested_printer()
             p.repr_call(name, args, kwargs)
             call = p.getvalue()
-            if len(repr(obj)) < len(call):
+            if len(rep) < len(call):
                 return True
-        except Exception:
-            return False
-        try:
-            ast.parse(call)
-        except Exception:
-            # If the call is not valid syntax, use the repr
-            return True
+            try:
+                ast.parse(call)
+            except Exception:
+                # If the call is not valid syntax, use the repr
+                return True
         return False
 
     def repr_call(
@@ -971,19 +961,6 @@ def _init_fields(cls: type) -> dict[str, str]:
             if at.init
         }
     return {f.name: f.name for f in dataclasses.fields(cls) if f.init}
-
-
-def _was_modified(
-    obj: object, args: Sequence[object], kwargs: dict[str, object]
-) -> bool:
-    """Whether the fields of this attrs or dataclass instance differ from the
-    arguments it was created with."""
-    fields = _init_fields(type(obj))
-    return any(
-        (current := getattr(obj, fields[arg])) is not value and current != value
-        for arg, value in [*zip(fields, args, strict=False), *kwargs.items()]
-        if arg in fields and hasattr(obj, fields[arg])
-    )
 
 
 def pprint_fields(

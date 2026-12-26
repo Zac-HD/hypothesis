@@ -70,12 +70,6 @@ def unshrunk_key(key: bytes) -> bytes:
     return key + b".secondary"
 
 
-def unfinished_key(key: bytes) -> bytes:
-    """The key for a marker that we have not finished shrinking the failures of
-    ``key``, for example because the user interrupted us."""
-    return key + b".unfinished"
-
-
 def pareto_key(key: bytes) -> bytes:
     """The key for the pareto front of ``key``, as scored by ``target()``."""
     return key + b".pareto"

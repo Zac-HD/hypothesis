@@ -14,9 +14,6 @@ Failures which were hidden, or reported incorrectly:
   :func:`~hypothesis.strategies.randoms`, such as ``random.choice([])``.
 - Dataclasses with an ``InitVar`` or ``ClassVar`` could raise an internal error
   instead of reporting the failing test case, or be shown with extra arguments.
-- Instances of dataclasses and attrs classes from :func:`~hypothesis.strategies.builds`
-  which were modified by a later part of the strategy were shown with their original
-  values.
 - Default factories of dataclasses and attrs classes from
   :func:`~hypothesis.strategies.from_type` could be shown as ``<factory>``, which is not
   valid code and so prevented us from writing a patch.

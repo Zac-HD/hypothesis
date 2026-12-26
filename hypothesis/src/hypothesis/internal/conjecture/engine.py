@@ -28,7 +28,6 @@ from hypothesis.database import (
     choices_from_bytes,
     choices_to_bytes,
     pareto_key,
-    unfinished_key,
     unshrunk_key,
 )
 from hypothesis.errors import (
@@ -803,7 +802,7 @@ class ConjectureRunner:
 
             if changed:
                 self.save_choices(data.choices)
-                if self._current_phase != "reuse" and self.shrinks == 0:
+                if self._current_phase != "reuse":
                     self.mark_shrinking_unfinished()
                 self.interesting_test_cases[key] = data.as_result()  # type: ignore
                 if not self.using_hypothesis_backend:
@@ -1028,7 +1027,7 @@ class ConjectureRunner:
     @property
     def unfinished_key(self) -> bytes:
         assert self.database_key is not None
-        return unfinished_key(self.database_key)
+        return self.database_key + b".unfinished"
 
     @property
     def pareto_key(self) -> bytes:
