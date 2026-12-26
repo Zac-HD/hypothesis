@@ -474,6 +474,12 @@ def _is_not_nan(value: decimal.Decimal) -> bool:
 
 
 def _bounded_strategy(base_type, bounds):
+    while (is_newtype := isinstance(base_type, NewType)) or is_a_type_alias_type(
+        base_type
+    ):
+        if base_type in _global_type_lookup:
+            break
+        base_type = base_type.__supertype__ if is_newtype else base_type.__value__
     if is_a_union(base_type):
         # e.g. for `Annotated[int | None, Gt(0)]`, None can't be compared to zero
         return st.one_of(

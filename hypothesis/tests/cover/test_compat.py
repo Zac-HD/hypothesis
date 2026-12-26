@@ -158,13 +158,20 @@ def test_add_note_fails_gracefully_on_frozen_instance():
 class HasUnresolvableHints:
     a: int
     b: "NotDefined"  # noqa: F821
+    c: "math.NotDefined"
+    d: "'not valid syntax'"  # noqa: F722
+    defaultdict: "defaultdict" = None
 
     def __init__(self, a: "int", b: "NotDefined" = None, c: "str" = ""):  # noqa: F821
         pass
 
 
 def test_get_type_hints_skips_only_unresolvable_names():
-    assert get_type_hints(HasUnresolvableHints) == {"a": int, "c": str}
+    assert get_type_hints(HasUnresolvableHints) == {
+        "a": int,
+        "c": str,
+        "defaultdict": defaultdict,
+    }
     assert get_type_hints(HasUnresolvableHints.__init__) == {"a": int, "c": str}
 
 

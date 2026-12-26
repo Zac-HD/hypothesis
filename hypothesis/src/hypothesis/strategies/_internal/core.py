@@ -1088,6 +1088,12 @@ class OmitArgument:
     """Drawn in place of an argument which BuildsStrategy should not pass on, so
     that the target uses its default value."""
 
+    def __repr__(self) -> str:
+        return "<default>"  # not valid code, so the ghostwriter won't use it
+
+
+omit_argument = OmitArgument()
+
 
 class BuildsStrategy(SearchStrategy[Ex]):
     def __init__(
@@ -1124,7 +1130,7 @@ class BuildsStrategy(SearchStrategy[Ex]):
         for k, v in self.kwargs.items():
             with data.track_arg_label(k) as arg_label:
                 value = data.draw(v)
-            if value is not OmitArgument:
+            if value is not omit_argument:
                 kwargs[k] = value
                 arg_labels |= arg_label
 
@@ -1642,7 +1648,7 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
                 f"Required keys overlap with optional keys in a TypedDict:"
                 f" {required=}, {optional=}"
             )
-        if unresolved := (required | optional) - anns.keys():
+        if unresolved := required - anns.keys():
             raise InvalidArgument(
                 f"Could not resolve the type annotations of {thing!r} for "
                 f"{', '.join(map(repr, sorted(unresolved)))}"
@@ -1718,18 +1724,14 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
             params = {}
 
         # Pydantic, msgspec, etc. describe their arguments with a __signature__, where
-        # a default might be a placeholder which is not valid as an argument.  The
-        # placeholders for default factories of dataclasses and attrs classes are
-        # valid, but would be confusing to report.
-        has_placeholder_defaults = getattr(thing, "__signature__", None) is not None
-        placeholders = [
-            f.name
-            for f in (
-                dataclasses.fields(thing) if dataclasses.is_dataclass(thing) else ()
-            )
-            if f.default_factory is not dataclasses.MISSING
-        ]
-        attrs_nothing = getattr(sys.modules.get("attr"), "NOTHING", Parameter.empty)
+        # a default might be a placeholder which is not valid as an argument.  Those
+        # for default factories of dataclasses and attrs classes are valid, but
+        # would be confusing to report.
+        has_signature = getattr(thing, "__signature__", None) is not None
+        placeholders = (
+            getattr(dataclasses, "_HAS_DEFAULT_FACTORY", Parameter.empty),
+            getattr(sys.modules.get("attr"), "NOTHING", Parameter.empty),
+        )
         posonly_args = []
         kwargs = {}
         for k, p in params.items():
@@ -1740,14 +1742,10 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
             ):
                 ps = from_type_guarded(hints[k])
                 if p.default is not Parameter.empty and ps is not ...:
-                    if not (
-                        has_placeholder_defaults
-                        or k in placeholders
-                        or p.default is attrs_nothing
-                    ):
+                    if not (has_signature or any(p.default is x for x in placeholders)):
                         ps = just(p.default) | ps
                     elif p.kind is not Parameter.POSITIONAL_ONLY:
-                        ps = just(OmitArgument) | ps
+                        ps = just(omit_argument) | ps
                 if p.kind is Parameter.POSITIONAL_ONLY:
                     # builds() doesn't infer strategies for positional args, so:
                     if ps is ...:  # pragma: no cover  # rather fiddly to test

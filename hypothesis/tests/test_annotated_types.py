@@ -14,7 +14,7 @@ import subprocess
 import sys
 import zoneinfo
 from decimal import Decimal
-from typing import Annotated, NotRequired, TypedDict, TypeVar
+from typing import Annotated, NewType, NotRequired, TypedDict, TypeVar
 
 import pytest
 
@@ -242,6 +242,7 @@ assert typing.get_args(d.AwareDatetime)[1] == annotated_types.Timezone(...)
         (Annotated[Decimal, at.Gt(0)], lambda x: x > 0),
         (Annotated[Decimal, at.Interval(ge=0, lt=1)], lambda x: 0 <= x < 1),
         (Annotated[Decimal | None, at.Lt(5)], lambda x: x is None or x < 5),
+        (Annotated[NewType("Price", Decimal), at.Gt(0)], lambda x: x > 0),
     ],
 )
 def test_decimal_bounds(type_, predicate):

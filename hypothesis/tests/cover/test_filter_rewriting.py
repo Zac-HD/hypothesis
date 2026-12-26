@@ -1411,6 +1411,19 @@ def is_not_large(x):
     return x > 100
 
 
+def register(predicate):
+    return predicate
+
+
+@register
+def is_in_small_range(x):
+    return 1000 <= x <= 1010
+
+
+def test_rewrites_filters_by_functions_with_a_transparent_decorator():
+    assert_all_examples(st.integers().filter(is_in_small_range), is_in_small_range)
+
+
 @pytest.mark.parametrize("predicate", [negate(is_large), is_not_large])
 @pytest.mark.parametrize("strategy", [st.integers(), st.floats()])
 def test_does_not_rewrite_filters_by_wrapped_functions(strategy, predicate):

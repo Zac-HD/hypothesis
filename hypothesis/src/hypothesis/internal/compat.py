@@ -107,16 +107,17 @@ def _get_annotations(thing: object) -> dict[str, Any]:
 def _get_resolvable_hints(thing: object) -> dict[str, Any]:
     try:
         return typing.get_type_hints(thing, include_extras=True)
-    except (AttributeError, TypeError):
+    except TypeError:
         return {}
-    except NameError:
+    except (AttributeError, NameError):
         pass
     # At least one of the annotations can't be resolved, so try them one by one.
     hints: dict[str, Any] = {}
     for obj in reversed(thing.__mro__) if inspect.isclass(thing) else [thing]:
         if inspect.isclass(obj):
-            globalns = getattr(sys.modules.get(obj.__module__), "__dict__", {})
-            localns = dict(vars(obj))
+            # As for typing.get_type_hints, module scope takes precedence
+            globalns = dict(vars(obj))
+            localns = getattr(sys.modules.get(obj.__module__), "__dict__", {})
         else:
             globalns = getattr(inspect.unwrap(obj), "__globals__", {})  # type: ignore
             localns = {}
@@ -126,7 +127,7 @@ def _get_resolvable_hints(thing: object) -> dict[str, Any]:
                 hints |= typing.get_type_hints(
                     stub, globalns, localns, include_extras=True
                 )
-            except (AttributeError, TypeError, NameError):
+            except (AttributeError, TypeError, NameError, SyntaxError):
                 hints.pop(name, None)
     return hints
 
@@ -156,15 +157,7 @@ def get_type_hints(thing: object) -> dict[str, Any]:
     hints = _get_resolvable_hints(thing)
 
     if inspect.isclass(thing):
-        # The __init__ of a dataclass repeats the annotations of its fields, but
-        # they only resolve correctly in the module where each was defined.
-        generated_init = "__init__" in vars(thing) and (
-            (params := vars(thing).get("__dataclass_params__")) is not None
-            and params.init
-        )
-        for name, hint in _get_resolvable_hints(thing.__init__).items():
-            if name not in hints or not generated_init:
-                hints[name] = hint
+        hints |= _get_resolvable_hints(thing.__init__)
 
     try:
         if hasattr(thing, "__signature__"):

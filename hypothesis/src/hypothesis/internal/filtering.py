@@ -288,13 +288,9 @@ def get_numeric_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
     if isinstance(tree, ast.Lambda) and len(tree.args.args) == 1:
         return numeric_bounds_from_ast(tree.body, tree.args.args[0].arg, unchanged)
     elif isinstance(tree, ast.FunctionDef) and len(tree.args.args) == 1:
-        if (
-            tree.decorator_list
-            or len(tree.body) != 1
-            or not isinstance(tree.body[0], ast.Return)
-        ):
-            # If the function is decorated, or the body is anything but
-            # `return <expr>`, i.e. as simple as a lambda, we can't process it (yet).
+        if len(tree.body) != 1 or not isinstance(tree.body[0], ast.Return):
+            # If the body of the function is anything but `return <expr>`,
+            # i.e. as simple as a lambda, we can't process it (yet).
             return unchanged
         argname = tree.args.args[0].arg
         body = tree.body[0].value

@@ -35,9 +35,8 @@ Failures which were hidden, or reported incorrectly:
   types, such as ``Annotated[int | None, Gt(0)]``, and for ``Decimal``.
 - If one annotation could not be resolved, for example due to an import inside
   ``if TYPE_CHECKING:``, we ignored the annotations of every other argument too.
-- With ``from __future__ import annotations``, inherited dataclass fields could use the
-  wrong type if the same name was defined in both modules, and
-  :func:`~hypothesis.strategies.builds` did not support attrs classes.
+- :func:`~hypothesis.strategies.builds` did not support attrs classes with
+  ``from __future__ import annotations``.
 - Dataclasses with an ``InitVar`` are now supported.
 
 Filtering strategies:
