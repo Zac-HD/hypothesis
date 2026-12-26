@@ -261,6 +261,10 @@ def get_numeric_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
         if func in options:
             return ConstructivePredicate(options[func], None)
 
+    if hasattr(predicate, "__wrapped__"):
+        # inspect.getsource would show us the function this one wraps
+        return unchanged
+
     # This section is a little complicated, but stepping through with comments should
     # help to clarify it.  We start by finding the source code for our predicate and
     # parsing it to an abstract syntax tree; if this fails for any reason we bail out
@@ -284,9 +288,13 @@ def get_numeric_predicate_bounds(predicate: Predicate) -> ConstructivePredicate:
     if isinstance(tree, ast.Lambda) and len(tree.args.args) == 1:
         return numeric_bounds_from_ast(tree.body, tree.args.args[0].arg, unchanged)
     elif isinstance(tree, ast.FunctionDef) and len(tree.args.args) == 1:
-        if len(tree.body) != 1 or not isinstance(tree.body[0], ast.Return):
-            # If the body of the function is anything but `return <expr>`,
-            # i.e. as simple as a lambda, we can't process it (yet).
+        if (
+            tree.decorator_list
+            or len(tree.body) != 1
+            or not isinstance(tree.body[0], ast.Return)
+        ):
+            # If the function is decorated, or the body is anything but
+            # `return <expr>`, i.e. as simple as a lambda, we can't process it (yet).
             return unchanged
         argname = tree.args.args[0].arg
         body = tree.body[0].value
