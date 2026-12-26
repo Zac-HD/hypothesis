@@ -28,7 +28,7 @@ from decimal import Decimal
 from pathlib import Path
 from textwrap import dedent
 from types import FunctionType, ModuleType
-from typing import Annotated, Any, ForwardRef, TypeVar
+from typing import Annotated, Any, ForwardRef, NotRequired, TypedDict, TypeVar
 
 import attr
 import click
@@ -177,6 +177,19 @@ def takes_attrs_class(x: Foo) -> None:
     pass
 
 
+class ATypedDict(TypedDict):
+    foo: Foo
+    bar: NotRequired[Decimal]
+
+
+def takes_typeddict(x: ATypedDict) -> None:
+    pass
+
+
+def takes_list_of_typeddict(x: list[ATypedDict]) -> None:
+    pass
+
+
 @varied_excepts
 @pytest.mark.parametrize(
     "func",
@@ -197,11 +210,24 @@ def takes_attrs_class(x: Foo) -> None:
         takes_sized,
         takes_frozensets,
         takes_attrs_class,
+        takes_typeddict,
+        takes_list_of_typeddict,
     ],
 )
 def test_ghostwriter_fuzz(func, ex):
     source_code = ghostwriter.fuzz(func, except_=ex)
     get_test_function(source_code)
+
+
+def takes_nested_attrs_class(
+    x: dict[str, Foo], y: tuple[ATypedDict, int] | None
+) -> None:
+    pass
+
+
+@pytest.mark.parametrize("func", [takes_typeddict, takes_nested_attrs_class])
+def test_imports_types_nested_in_collections(func):
+    run_ghostwritten_tests(ghostwriter.fuzz(func))
 
 
 def test_socket_module():

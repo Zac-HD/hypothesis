@@ -608,6 +608,9 @@ def _imports_for_object(obj):
         return {"re"}
     if isinstance(obj, st.SearchStrategy):
         return _imports_for_strategy(obj)
+    if isinstance(obj, dict):
+        # e.g. the arguments to fixed_dictionaries()
+        return set().union(*map(_imports_for_object, obj.values()))
     if isinstance(obj, getattr(sys.modules.get("numpy"), "dtype", ())):
         return {("numpy", "dtype")}
     if isinstance(obj, functools.partial):
@@ -636,30 +639,26 @@ def _imports_for_object(obj):
 
 
 def _imports_for_strategy(strategy):
-    # The repr of a lazy strategy writes each of its .map() and .filter() calls,
-    # which unwrapping can fold away, e.g. the bound of an annotated-types filter
-    # on floats, so their functions need imports whatever the unwrapped strategy.
-    transforms = set()
+    imports = set()
     if isinstance(strategy, LazyStrategy):
-        transforms = set().union(
-            *(_imports_for_object(fn) for _, fn, _ in strategy._transformations)
-        )
-    # If we have a lazy from_type strategy, because unwrapping it gives us an
-    # error or invalid syntax, import that type and we're done.
-    if isinstance(strategy, LazyStrategy):
-        imports = transforms | {
-            imp
-            for arg in set(strategy._LazyStrategy__args)
-            | set(strategy._LazyStrategy__kwargs.values())
-            for imp in _imports_for_object(_strip_typevars(arg))
-        }
+        # The repr of a lazy strategy writes each of its .map() and .filter() calls,
+        # which unwrapping can fold away, e.g. the bound of an annotated-types filter
+        # on floats, so their functions need imports whatever the unwrapped strategy.
+        for _, fn, _ in strategy._transformations:
+            imports |= _imports_for_object(fn)
+        for arg in (
+            *strategy._LazyStrategy__args,
+            *strategy._LazyStrategy__kwargs.values(),
+        ):
+            imports |= _imports_for_object(_strip_typevars(arg))
+        # If we have a lazy from_type strategy, because unwrapping it gives us an
+        # error or invalid syntax, import that type and we're done.
         if re.match(r"from_(type|regex)\(", repr(strategy)):
             return imports
         elif _get_module(strategy.function).startswith("hypothesis.extra."):
             module = _get_module(strategy.function).replace("._array_helpers", ".numpy")
             return {(module, strategy.function.__name__)} | imports
 
-    imports = set(transforms)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SmallSearchSpaceWarning)
         strategy = unwrap_strategies(strategy)
