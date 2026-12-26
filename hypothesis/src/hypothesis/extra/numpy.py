@@ -11,6 +11,7 @@
 import importlib
 import math
 from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -309,12 +310,22 @@ class ArrayStrategy(st.SearchStrategy):
                 f"{result.dtype!r}"
             ) from err
 
+        if elem_changed and self.dtype.kind in "mM":
+            # Dates, datetimes, and timedeltas may never equal a value with another
+            # unit, and other comparisons can overflow, so convert to the same type.
+            if isinstance(val, timedelta):
+                stored = stored.astype("timedelta64[us]").item()
+                elem_changed = val != stored
+            elif isinstance(val, date):
+                stored = stored.astype(np.datetime64(val).dtype)
+                elem_changed = np.datetime64(val) != stored
+
         strategy = self.fill if fill else self.element_strategy
         if elem_changed and self._cast_elements and strategy is self.element_strategy:
             # The user explicitly cast their elements to our dtype, so we only
             # check that the value they would have provided is unchanged.
             cast = self.dtype.type(val)
-            elem_changed = cast != result[idx] and cast == cast
+            elem_changed = cast != stored and cast == cast
 
         if elem_changed:
             if self.dtype.kind == "f":  # pragma: no cover
@@ -340,12 +351,16 @@ class ArrayStrategy(st.SearchStrategy):
                         "compiler options. Consider passing "
                         "allow_subnormal=False."
                     )
+            hint = ""
+            if self.dtype.kind in "fc":
+                hint = ", for example passing the `width` argument to `floats()`"
+            elif self.dtype.kind in "mM":
+                hint = ", or one with bounds which the dtype can represent"
             raise InvalidArgument(
                 f"Generated array element {val!r} from {strategy!r} cannot be "
                 f"represented as dtype {self.dtype!r} - instead it becomes "
                 f"{result[idx]!r} (type {type(result[idx])!r}).  Consider using "
-                "a more precise strategy, for example passing the `width` argument "
-                "to `floats()`."
+                f"a more precise strategy{hint}."
             )
 
     def do_draw(self, data):
