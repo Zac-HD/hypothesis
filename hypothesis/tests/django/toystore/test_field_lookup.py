@@ -103,3 +103,10 @@ class TestFieldLookupEdgeCases(TestCase):
         field = df.ModelChoiceField(queryset=Company.objects.all())
         with self.assertRaises(InvalidArgument):
             check_can_generate_examples(from_field(field))
+
+    @given(st.data())
+    def test_optional_multiple_choice_fields_are_valid(self, data):
+        for cls in (df.MultipleChoiceField, df.TypedMultipleChoiceField):
+            field = cls(choices=(("a", "A"), ("b", "B")), required=False)
+            field.clean(data.draw(from_field(field)))
+            find_any(from_field(field), lambda v: v == [])

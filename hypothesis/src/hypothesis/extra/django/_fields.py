@@ -392,14 +392,16 @@ def from_field(field: AnyField) -> st.SearchStrategy[Any]:
         if "" in choices:
             choices.remove("")
         min_size = 1
+        is_multiple = isinstance(field, df.MultipleChoiceField)
         if isinstance(field, (dm.CharField, dm.TextField)) and field.blank:
             choices.insert(0, "")
         elif isinstance(field, (df.Field)) and not field.required:
-            choices.insert(0, "")
+            if not is_multiple:  # the blank value is an empty list instead
+                choices.insert(0, "")
             min_size = 0
         strategy = st.sampled_from(choices)
-        if isinstance(field, (df.MultipleChoiceField, df.TypedMultipleChoiceField)):
-            strategy = st.lists(st.sampled_from(choices), min_size=min_size)
+        if is_multiple:
+            strategy = st.lists(strategy, min_size=min_size)
     else:
         if type(field) not in _global_field_lookup:
             if getattr(field, "null", False):
