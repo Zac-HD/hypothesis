@@ -11,6 +11,7 @@
 import inspect
 import math
 import random
+import uuid
 from collections import defaultdict
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
@@ -154,6 +155,50 @@ def deprecate_random_in_strategy(fmt: str, *args: Any) -> Generator[None, None, 
     _note_random_in_strategy(state_before, random.getstate(), fmt, *args)
 
 
+class CallTable:
+    """What we know about a generated pure function: the value it returned for each
+    of the arguments it was called with.
+
+    We usually print the function before it's called, so we print a placeholder and
+    fill it in after running the test.
+    """
+
+    def __init__(self, params: Sequence[str]) -> None:
+        self.params = params
+        self.placeholder = f"<generated function {uuid.uuid4().hex}>"
+        self.calls: list[tuple[str, str]] = []
+        self.notes: list[str] = []
+
+    def record(self, args: Sequence[object], result: object, *, note: str) -> None:
+        # As for the subscript, a single argument is not wrapped in a tuple.
+        key = args[0] if len(args) == 1 else tuple(args)
+        self.calls.append((pretty(key), pretty(result)))
+        self.notes.append(note)
+
+    def __str__(self) -> str:
+        params = ", ".join(self.params)
+        if not self.calls:
+            return f"lambda {params}: ..." if params else "lambda: ..."
+        if not params:
+            [(_, result)] = self.calls
+            return f"lambda: {result}"
+        table = ", ".join(f"{args}: {result}" for args, result in self.calls)
+        return f"lambda {params}: {{{table}}}[{params}]"
+
+
+def fill_in_call_tables(tables: Sequence[CallTable], lines: list[str]) -> None:
+    """Replace the placeholder for each pure function in ``lines``, along with the
+    notes about its calls.  If we never printed the function, just keep the notes."""
+    # Functions can only return other functions which are drawn later, so going in
+    # order also fills in any placeholders inside the tables.
+    for table in tables:
+        if any(table.placeholder in line for line in lines):
+            for note in table.notes:
+                if note in lines:  # not if the test changed the reporter
+                    lines.remove(note)
+            lines[:] = [line.replace(table.placeholder, str(table)) for line in lines]
+
+
 class BuildContext:
     def __init__(
         self,
@@ -173,6 +218,8 @@ class BuildContext:
         self.known_object_printers: dict[IDKey, list[PrettyPrintFunction]] = (
             defaultdict(list)
         )
+        # For each generated pure function, in the final failing test case.
+        self.call_tables: list[CallTable] = []
 
     def record_call(
         self,

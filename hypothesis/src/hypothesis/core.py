@@ -52,8 +52,10 @@ from hypothesis._settings import (
 )
 from hypothesis.control import (
     BuildContext,
+    CallTable,
     current_build_context,
     currently_in_test_context,
+    fill_in_call_tables,
 )
 from hypothesis.database import choices_from_bytes, choices_to_bytes, unshrunk_key
 from hypothesis.errors import (
@@ -992,6 +994,7 @@ class StateForActualGivenExecution:
         self._proxied_tests: dict[bool, Callable] = {}
         self._prng_session: PRNGSession | None = None
         self._timing_features: dict[str, float] = {}
+        self._call_tables: list[CallTable] = []
 
         self._runner: ConjectureRunner | None = None
 
@@ -1217,6 +1220,7 @@ class StateForActualGivenExecution:
             # providers may throw in per_case_context_fn, and we'd like
             # `result` to still be set in these cases.
             result = None
+            self._call_tables = context.call_tables
             with data.provider.per_test_case_context_manager():
                 # Run the test function once, via the executor hook.
                 # In most cases this will delegate straight to `run(data)`.
@@ -1690,6 +1694,10 @@ class StateForActualGivenExecution:
                 raise NotImplementedError("This should be unreachable")
             finally:
                 ran_test_case.freeze()
+                fill_in_call_tables(self._call_tables, fragments)
+                string_repr = [self._string_repr]
+                fill_in_call_tables(self._call_tables, string_repr)
+                [self._string_repr] = string_repr
                 if ran_test_case.observability:
                     # log our observability line for the final failing test case
                     tc = make_testcase(

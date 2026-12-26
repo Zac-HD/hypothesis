@@ -18,7 +18,7 @@ from inspect import (
 )
 from weakref import WeakKeyDictionary
 
-from hypothesis.control import note, should_note
+from hypothesis.control import CallTable, current_build_context, note, should_note
 from hypothesis.errors import InvalidState
 from hypothesis.internal.reflection import (
     convert_positional_arguments,
@@ -104,6 +104,23 @@ class FunctionStrategy(SearchStrategy):
         # generator kinds are never constant, so this is for plain functions.
         varies = self._constant is can_vary or iscoroutinefunction(self.like)
 
+        # We can show a pure function as a table of its calls, so long as each call
+        # is exactly described by the arguments in order.
+        table = None
+        params = get_signature(self.like, follow_wrapped=False).parameters.values()
+        if (
+            self.pure
+            and varies
+            and current_build_context().is_final
+            and all(
+                p.kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+                and p.default is Parameter.empty
+                for p in params
+            )
+        ):
+            table = CallTable([p.name for p in params])
+            current_build_context().call_tables.append(table)
+
         def draw_value(args, kwargs):
             # `pure=True` is rejected for non-plain `like`s, so only the plain
             # `inner` below can ever take the caching branch.
@@ -120,8 +137,12 @@ class FunctionStrategy(SearchStrategy):
                     cache[key] = data.draw(self.returns)
                     # optimization to avoid needless repr_call
                     if varies and should_note():
+                        in_order = (*args, *kwargs.values())
                         rep = repr_call(self.like, args, kwargs, reorder=False)
-                        note(f"Called function: {rep} -> {cache[key]!r}")
+                        text = f"Called function: {rep} -> {cache[key]!r}"
+                        note(text)
+                        if table is not None:
+                            table.record(in_order, cache[key], note=text)
                 return cache[key]
             else:
                 val = data.draw(self.returns)
@@ -165,4 +186,6 @@ class FunctionStrategy(SearchStrategy):
 
         if not varies:
             inner._repr_pretty_ = self._pretty_constant_function
+        elif table is not None:
+            inner._repr_pretty_ = lambda p, cycle: p.text(table.placeholder)
         return inner

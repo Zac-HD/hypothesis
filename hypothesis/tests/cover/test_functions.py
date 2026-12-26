@@ -8,6 +8,7 @@
 # v. 2.0. If a copy of the MPL was not distributed with this file, You can
 # obtain one at https://mozilla.org/MPL/2.0/.
 
+import re
 from collections.abc import (
     AsyncIterator,
     Generator,
@@ -29,7 +30,7 @@ from hypothesis.reporting import with_reporter
 from hypothesis.strategies import booleans, functions, integers
 
 from tests.common.debug import assert_all_examples, check_can_generate_examples
-from tests.common.utils import capture_out
+from tests.common.utils import capture_observations, capture_out
 
 
 def run_coroutine(coro):
@@ -322,6 +323,111 @@ def test_non_constant_functions_still_note_their_calls(returns):
     output = failing_output(test)
     assert "f=func_d," in output
     assert "Called function: func_d(1) ->" in output
+
+
+def func_xy(x, y, /):
+    pass
+
+
+@pytest.mark.parametrize(
+    "like, calls, expected",
+    [
+        (func_d, [(1,), (2,), (1,)], "lambda x: {1: False, 2: False}[x]"),
+        (func_d, [((1, 2),)], "lambda x: {(1, 2): False}[x]"),
+        (func_xy, [(1, "a")], "lambda x, y: {(1, 'a'): False}[x, y]"),
+        (func_d, [], "lambda x: ..."),
+        (lambda: None, [()], "lambda: False"),
+        (lambda: None, [], "lambda: ..."),
+    ],
+)
+def test_pure_functions_are_shown_as_a_table_of_calls(like, calls, expected):
+    @given(f=functions(like=like, returns=booleans(), pure=True))
+    def test(f):
+        for args in calls:
+            f(*args)
+        raise AssertionError
+
+    output = failing_output(test)
+    assert f"f={expected}," in output
+    assert "Called function" not in output
+
+
+def test_pure_function_table_can_be_evaluated():
+    @given(f=functions(like=func_d, returns=st.integers(), pure=True))
+    def test(f):
+        assert f(1) <= f(x=2)
+
+    output = failing_output(test)
+    f = eval(re.search(r"f=(.+),\n", output).group(1))
+    assert f(1) > f(2)
+
+
+def test_pure_function_tables_can_contain_functions():
+    inner = functions(like=func_d, returns=booleans(), pure=True)
+
+    @given(f=functions(like=func_d, returns=inner, pure=True))
+    def test(f):
+        f(1)(2)
+        raise AssertionError
+
+    assert "f=lambda x: {1: lambda x: {2: False}[x]}[x]," in failing_output(test)
+
+
+@pytest.mark.parametrize(
+    "like", [lambda x=0: None, lambda *x: None, lambda *, x: None, lambda **x: None]
+)
+def test_pure_functions_with_complex_signatures_note_their_calls(like):
+    @given(f=functions(like=like, returns=booleans(), pure=True))
+    def test(f):
+        kinds = str(signature(f))
+        f(1) if "*" not in kinds or kinds == "(*x)" else f(x=1)
+        raise AssertionError
+
+    assert "Called function" in failing_output(test)
+
+
+def test_pure_function_tables_with_redirected_reporter():
+    @given(f=functions(returns=booleans(), pure=True))
+    def test(f):
+        with with_reporter(lambda _: None):
+            f()
+        raise AssertionError
+
+    assert "f=lambda: False," in failing_output(test)
+
+
+def test_pure_function_tables_in_observations():
+    @given(f=functions(returns=booleans(), pure=True))
+    def test(f):
+        f()
+        raise AssertionError
+
+    with capture_observations() as observations, pytest.raises(AssertionError):
+        test()
+    final = [o for o in observations if o.type == "test_case"][-1]
+    assert "f=lambda: False," in final.representation
+
+
+def test_notes_calls_to_pure_functions_which_were_not_printed():
+    @given(st.data())
+    def test(data):
+        [f] = data.draw(st.tuples(functions(returns=booleans(), pure=True)).map(Opaque))
+        f()
+        raise AssertionError
+
+    output = failing_output(test)
+    assert "<opaque>" in output
+    assert "Called function" in output
+
+
+class Opaque(tuple):
+    __slots__ = ()
+
+    def __repr__(self):
+        return "<opaque>"
+
+    def _repr_pretty_(self, p, cycle):
+        p.text(repr(self))
 
 
 def test_functions_supports_find():
