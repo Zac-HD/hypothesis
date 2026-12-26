@@ -210,7 +210,8 @@ def elements_and_dtype(elements, dtype, source=None):
         dtype = try_convert(np.dtype, dtype, "dtype")
 
     if elements is None:
-        elements = npst.from_dtype(dtype)
+        # Arrow-backed strings, the default in pandas 3, cannot contain surrogates
+        elements = npst.from_dtype(dtype, alphabet=st.characters(codec="utf-8"))
         if is_na_dtype:
             elements = st.none() | elements
     # as an optimization, avoid converting object dtypes, which will always

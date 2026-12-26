@@ -320,3 +320,11 @@ def test_pandas_nullable_types(dtype):
     find_any(pdst.series(dtype=dtype), lambda s: not s.isna().any())
     e = find_any(pdst.series(dtype=dtype), lambda s: s.isna().any())
     assert type(e.dtype) == pd.core.arrays.integer.Int8Dtype
+
+
+@settings(max_examples=1000)
+@given(pdst.series(dtype=str))
+def test_string_series_can_be_encoded(s):
+    # Arrow-backed strings, the default in pandas 3, cannot contain surrogates
+    for value in s:
+        value.encode()
