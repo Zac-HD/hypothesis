@@ -17,6 +17,13 @@ Failures which were hidden, or reported incorrectly:
 - Instances of dataclasses and attrs classes from :func:`~hypothesis.strategies.builds`
   which were modified by a later part of the strategy were shown with their original
   values.
+- Default factories of dataclasses and attrs classes from
+  :func:`~hypothesis.strategies.from_type` could be shown as ``<factory>``, which is not
+  valid code and so prevented us from writing a patch.
+- Showing deeply nested objects, for example from a recursive strategy, took exponential
+  time.  This could make tests appear to hang, especially with observability enabled.
+- If shrinking was interrupted or ran out of time, we never resumed it and so kept
+  reporting a test case which was more complicated than necessary.
 - Members of enums which are also strings or integers, such as :class:`python:enum.StrEnum`,
   are now shown as valid code like ``Color.RED``, as for other enums.
 - :class:`~python:unittest.mock.Mock` objects were shown as an empty string.

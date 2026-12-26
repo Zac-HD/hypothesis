@@ -289,6 +289,12 @@ class RepresentationPrinter:
             self.known_object_printers = context.known_object_printers
             self.span_comments = context.data.span_comments
         assert all(isinstance(k, IDKey) for k in self.known_object_printers)
+        # Whether to print an object by its repr, rather than as a call. We share
+        # this with the printers we use to measure the length of nested calls, as it
+        # would take exponential time to decide again at each level of nesting.
+        self._prefer_repr: dict[tuple[int, ...], bool] = {}
+        # If we're only checking whether a call fits on a single line
+        self._measuring = False
         # Track which spans we've already printed comments for, to avoid
         # duplicating comments when nested objects share the same span.
         self._commented_spans: set[int] = set()
@@ -528,28 +534,54 @@ class RepresentationPrinter:
         # If there are comments, we must use our call-style repr regardless of syntax
         if not comments:
             with suppress(Exception):
-                # Check whether the repr is valid syntax:
-                ast.parse(repr(obj))
                 if (
                     name == type(obj).__name__
                     and _has_fields(type(obj))
                     and _was_modified(obj, args, kwargs)
+                    and ast.parse(repr(obj))
                 ):
                     # The original call no longer describes this object
                     return pprint_fields(obj, self, cycle, _init_fields(type(obj)))
-                # Given that the repr is valid syntax, check the call:
-                p = RepresentationPrinter()
-                p.stack = self.stack.copy()
-                p.known_object_printers = self.known_object_printers
-                p.repr_call(name, args, kwargs)
-                # If the call is not valid syntax, use the repr
-                if len(repr(obj)) < len(p.getvalue()):
-                    return _repr_pprint(obj, self, cycle)
-                try:
-                    ast.parse(p.getvalue())
-                except Exception:
-                    return _repr_pprint(obj, self, cycle)
+            key = (id(obj), id(args), id(kwargs))
+            if key not in self._prefer_repr:
+                self._prefer_repr[key] = self._should_prefer_repr(
+                    obj, name, args, kwargs
+                )
+            if self._prefer_repr[key]:
+                return _repr_pprint(obj, self, cycle)
         return self.repr_call(name, args, kwargs, arg_labels=arg_labels)
+
+    def _nested_printer(self) -> "RepresentationPrinter":
+        p = RepresentationPrinter()
+        p.stack = self.stack.copy()
+        p.known_object_printers = self.known_object_printers
+        p._prefer_repr = self._prefer_repr
+        return p
+
+    def _should_prefer_repr(
+        self,
+        obj: object,
+        name: str,
+        args: Sequence[object],
+        kwargs: dict[str, object],
+    ) -> bool:
+        try:
+            # Check whether the repr is valid syntax:
+            ast.parse(repr(obj))
+            # Given that the repr is valid syntax, check the call:
+            p = self._nested_printer()
+            p.repr_call(name, args, kwargs)
+            call = p.getvalue()
+            if len(repr(obj)) < len(call):
+                return True
+        except Exception:
+            return False
+        try:
+            ast.parse(call)
+        except Exception:
+            # If the call is not valid syntax, use the repr
+            return True
+        return False
 
     def repr_call(
         self,
@@ -606,12 +638,14 @@ class RepresentationPrinter:
         if leading_comment or any(k in comments for k, _ in all_args):
             # We have to split one arg per line in order to leave comments on them.
             force_split = True
+        if force_split is None and self._measuring:
+            # If this doesn't fit, neither does the call that we're measuring.
+            force_split = False
         if force_split is None:
             # We're OK with printing this call on a single line, but will it fit?
             # If not, we'd rather fall back to one-argument-per-line instead.
-            p = RepresentationPrinter()
-            p.stack = self.stack.copy()
-            p.known_object_printers = self.known_object_printers
+            p = self._nested_printer()
+            p._measuring = True
             p.repr_call("_" * self.output_width, args, kwargs, force_split=False)
             s = p.getvalue()
             force_split = "\n" in s

@@ -10,7 +10,7 @@
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -234,3 +234,37 @@ def test_reports_current_fields_of_modified_dataclass():
     with pytest.raises(AssertionError) as err:
         inner()
     assert "MutableUser(name='a', admin=True)" in "\n".join(err.value.__notes__)
+
+
+@dataclass
+class HasDefaultFactory:
+    x: int
+    y: list[int] = field(default_factory=list)
+
+
+def test_does_not_report_placeholder_for_default_factory():
+    @settings(database=None)
+    @given(st.from_type(HasDefaultFactory))
+    def inner(obj):
+        assert obj.x < 100
+
+    with pytest.raises(AssertionError) as err:
+        inner()
+    notes = "\n".join(err.value.__notes__)
+    assert "HasDefaultFactory(x=100)" in notes
+    assert "factory>" not in notes
+
+
+def test_printing_nested_builds_is_not_exponential():
+    # this would take several hours if we rendered each level twice
+    strategy = st.none()
+    for _ in range(40):
+        strategy = st.builds(HasDefaultFactory, st.just(0), y=strategy)
+
+    @settings(database=None, phases=[Phase.generate], max_examples=1)
+    @given(strategy)
+    def inner(obj):
+        raise ValueError
+
+    with pytest.raises(ValueError):
+        inner()
