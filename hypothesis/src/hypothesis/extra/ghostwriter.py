@@ -179,6 +179,16 @@ def _check_except(except_: Except) -> tuple[type[Exception], ...]:
     return (except_,)
 
 
+def _check_not_async_generator(func: Callable) -> None:
+    if inspect.isasyncgenfunction(func):
+        raise InvalidArgument(
+            f"Can't write a property-based test for the async generator function "
+            f"{_get_qualname(func, include_module=True)}, because calling it does "
+            "not run any of its code.  Try testing an async function which "
+            "consumes the generator instead."
+        )
+
+
 def _exception_string(except_: tuple[type[Exception], ...]) -> tuple[ImportSet, str]:
     if not except_:
         return set(), ""
@@ -809,7 +819,11 @@ def _write_call(
     The fancy part is that we'll check the docstring for any known exceptions
     which `func` might raise, and catch-and-reject on them... *unless* they're
     subtypes of `except_`, which will be handled in an outer try-except block.
+
+    Calls to async functions are wrapped in `asyncio.run()`, because otherwise the
+    body of `func` would never be executed and so the test could never fail.
     """
+    _check_not_async_generator(func)
     args = ", ".join(
         (
             (v or p.name)
@@ -819,6 +833,8 @@ def _write_call(
         for v, p in zip_longest(pass_variables, _get_params(func).values())
     )
     call = f"{_get_qualname(func, include_module=True)}({args})"
+    if inspect.iscoroutinefunction(func):
+        call = f"asyncio.run({call})"
     if assign:
         call = f"{assign} = {call}"
     raises = _exceptions_from_docstring(getattr(func, "__doc__", "") or "")
@@ -1121,6 +1137,8 @@ def _make_test(imports: ImportSet, body: str) -> str:
     imports |= {("hypothesis", "given"), ("hypothesis", "strategies as st")}
     if "        reject()\n" in body:
         imports.add(("hypothesis", "reject"))
+    if "asyncio.run(" in body:
+        imports.add("asyncio")
 
     do_not_import = {"builtins", "__main__", "hypothesis.strategies"}
     direct = {f"import {i}" for i in imports - do_not_import if isinstance(i, str)}
@@ -1290,6 +1308,13 @@ def magic(
                 )
             parts.append(msg)
 
+    for name, func in sorted(by_name.items()):
+        # Passing an async generator function directly is an error, but we don't
+        # want one of them to prevent us from testing the rest of a module.
+        if inspect.isasyncgenfunction(func) and func not in modules_or_functions:
+            del by_name[name]
+            parts.append(f"# Skipped {name}, because it is an async generator function")
+
     if not by_name:
         return "\n\n".join(parts)
 
@@ -1322,7 +1347,9 @@ def magic(
                             sys.modules[_get_module(by_name[name])],
                             inverse_name,
                         )
-                        _get_params(other_func)  # we want to skip if this fails
+                        # we want to skip if either of these fail
+                        _get_params(other_func)
+                        _check_not_async_generator(other_func)
                     except Exception:
                         pass
                     else:

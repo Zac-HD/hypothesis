@@ -892,3 +892,107 @@ def test_ufunc_ghostwriter_function():
 def test_ufunc_ghostwriter_rejects_non_ufunc():
     with pytest.raises(InvalidArgument, match="does not seem to be a ufunc"):
         ghostwriter.ufunc(len)
+
+
+async def async_fails(x: int) -> int:
+    raise RuntimeError("async_fails was run")
+
+
+async def async_double(x: int) -> int:
+    return x * 2
+
+
+async def async_halve(x: int) -> int:
+    return x // 2
+
+
+async def async_add(a: int, b: int) -> int:
+    return a + b
+
+
+async def async_raises_documented_error(x: int) -> int:
+    """
+    :raises ZeroDivisionError: if x == 0
+    """
+    return x // x
+
+
+async def async_gen(x: int):
+    yield x
+
+
+def run_ghostwritten_tests(source_code):
+    namespace = {}
+    exec(source_code, namespace)
+    tests = [
+        v
+        for k, v in namespace.items()
+        if k.startswith(("test_", "Test")) and not isinstance(v, ModuleType)
+    ]
+    assert tests
+    for test in tests:
+        if isinstance(test, type):
+            result = unittest.TestResult()
+            unittest.defaultTestLoader.loadTestsFromTestCase(test).run(result)
+            assert result.testsRun
+            for _, err in result.failures + result.errors:
+                raise AssertionError(err)
+        else:
+            test()
+
+
+@pytest.mark.parametrize("style", ["pytest", "unittest"])
+@pytest.mark.parametrize(
+    "writer",
+    [
+        ghostwriter.fuzz,
+        ghostwriter.magic,
+        ghostwriter.idempotent,
+        ghostwriter.roundtrip,
+        lambda f, **kw: ghostwriter.equivalent(async_double, f, **kw),
+        lambda f, **kw: ghostwriter.equivalent(
+            async_double, f, allow_same_errors=True, **kw
+        ),
+    ],
+    ids=["fuzz", "magic", "idempotent", "roundtrip", "equivalent", "same_errors"],
+)
+def test_async_functions_are_actually_run(writer, style):
+    with pytest.raises((RuntimeError, AssertionError), match="async_fails was run"):
+        run_ghostwritten_tests(writer(async_fails, style=style))
+
+
+@pytest.mark.parametrize("style", ["pytest", "unittest"])
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda **kw: ghostwriter.roundtrip(async_double, async_halve, **kw),
+        lambda **kw: ghostwriter.equivalent(async_double, async_double, **kw),
+        lambda **kw: ghostwriter.equivalent(
+            async_fails, async_fails, allow_same_errors=True, **kw
+        ),
+        lambda **kw: ghostwriter.binary_operation(async_add, identity=0, **kw),
+        lambda **kw: ghostwriter.magic(async_add, async_double, **kw),
+        lambda **kw: ghostwriter.fuzz(async_raises_documented_error, **kw),
+    ],
+    ids=["roundtrip", "equivalent", "same_errors", "binop", "magic", "docstring"],
+)
+def test_passing_tests_for_async_functions(write, style):
+    source_code = write(style=style)
+    assert "asyncio.run(" in source_code
+    run_ghostwritten_tests(source_code)
+
+
+@pytest.mark.parametrize("writer", [ghostwriter.fuzz, ghostwriter.magic])
+def test_rejects_async_generator_functions(writer):
+    with pytest.raises(InvalidArgument, match=r"async generator function .*async_gen"):
+        writer(async_gen)
+
+
+def test_magic_skips_async_generator_functions_in_modules():
+    mod = ModuleType("async_module")
+    # the names would be ghostwritten as a roundtrip test, if not for the generator
+    mod.encode_it, mod.decode_it = async_double, async_gen
+    source_code = ghostwriter.magic(mod)
+    assert "# Skipped async_module.async_gen, because it is an async" in source_code
+    assert source_code.count("def test_") == 1
+    assert "asyncio.run(" in source_code
