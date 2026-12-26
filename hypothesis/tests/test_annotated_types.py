@@ -249,7 +249,9 @@ def test_decimal_bounds(type_, predicate):
 
 
 def test_decimal_bounds_use_registered_strategy():
-    with temp_registered(Decimal, st.sampled_from([Decimal("nan"), *map(Decimal, "123")])):
+    with temp_registered(
+        Decimal, st.sampled_from([Decimal("nan"), *map(Decimal, "123")])
+    ):
         s = st.from_type(Annotated[Decimal, at.Gt(1)])
         assert_all_examples(s, lambda x: x in (2, 3))
 

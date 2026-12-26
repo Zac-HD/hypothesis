@@ -485,9 +485,7 @@ class PlaceholderDefault:
     __signature__ = Signature(
         [
             P("a", P.KEYWORD_ONLY, annotation=int),
-            P(
-                "b", P.KEYWORD_ONLY, annotation=list[int], default="<factory>"
-            ),
+            P("b", P.KEYWORD_ONLY, annotation=list[int], default="<factory>"),
         ]
     )
 

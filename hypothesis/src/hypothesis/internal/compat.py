@@ -202,8 +202,7 @@ def get_type_hints(thing: object) -> dict[str, Any]:
         pass
 
     return {
-        k: v.type if isinstance(v, dataclasses.InitVar) else v
-        for k, v in hints.items()
+        k: v.type if isinstance(v, dataclasses.InitVar) else v for k, v in hints.items()
     }
 
 

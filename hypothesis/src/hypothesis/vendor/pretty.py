@@ -362,7 +362,9 @@ class RepresentationPrinter:
                             return printer(obj, self, cycle)
                         else:
                             if _has_fields(cls):
-                                return pprint_fields(obj, self, cycle, _init_fields(cls))
+                                return pprint_fields(
+                                    obj, self, cycle, _init_fields(cls)
+                                )
 
                 # A user-provided repr. Find newlines and replace them with p.break_()
                 return _repr_pprint(obj, self, cycle)
