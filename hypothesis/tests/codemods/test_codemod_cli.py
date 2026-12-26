@@ -90,6 +90,7 @@ def test_codemod_reports_skipped_files_to_stderr(tmp_path):
     fname = tmp_path / "broken.py"
     fname.write_text("import hypothesis\ndef f(:\n", encoding="utf-8")
     result = run(f"hypothesis codemod {fname.name}", cwd=tmp_path)
+    assert result.returncode == 1
     assert f"skipping {str(fname.name)!r} due to" in result.stderr
 
 

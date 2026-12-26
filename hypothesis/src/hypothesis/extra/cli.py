@@ -307,7 +307,7 @@ else:
         errors.discard(None)
         for msg in errors:
             print(msg, file=sys.stderr)
-        return 1 if errors else 0
+        sys.exit(bool(errors))
 
     @main.command()  # type: ignore  # Click adds the .command attribute
     @click.argument("func", type=obj_name, required=True, nargs=-1)
