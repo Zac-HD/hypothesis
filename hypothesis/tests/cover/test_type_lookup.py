@@ -477,3 +477,27 @@ def test_does_not_add_param_empty_to_type_hints():
 
     f.__signature__ = Signature([P("y", P.KEYWORD_ONLY)], return_annotation=None)
     assert get_type_hints(f) == {}
+
+
+class PlaceholderDefault:
+    """Describes its default factory like pydantic, msgspec, etc."""
+
+    __signature__ = Signature(
+        [
+            P("a", P.KEYWORD_ONLY, annotation=int),
+            P(
+                "b", P.KEYWORD_ONLY, annotation=list[int], default="<factory>"
+            ),
+        ]
+    )
+
+    def __init__(self, **kwargs):
+        self.used_default = "b" not in kwargs
+        self.b = kwargs.get("b", [])
+
+
+def test_from_type_does_not_pass_placeholder_defaults():
+    s = st.from_type(PlaceholderDefault)
+    assert_all_examples(s, lambda x: isinstance(x.b, list))
+    find_any(s, lambda x: x.used_default)
+    find_any(s, lambda x: not x.used_default)

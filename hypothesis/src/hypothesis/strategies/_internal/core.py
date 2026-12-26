@@ -1084,6 +1084,11 @@ def random_module() -> SearchStrategy[RandomSeeder]:
     return shared(RandomModule(), key="hypothesis.strategies.random_module()")
 
 
+class OmitArgument:
+    """Drawn in place of an argument which BuildsStrategy should not pass on, so
+    that the target uses its default value."""
+
+
 class BuildsStrategy(SearchStrategy[Ex]):
     def __init__(
         self,
@@ -1118,8 +1123,10 @@ class BuildsStrategy(SearchStrategy[Ex]):
         kwargs = {}
         for k, v in self.kwargs.items():
             with data.track_arg_label(k) as arg_label:
-                kwargs[k] = data.draw(v)
-            arg_labels |= arg_label
+                value = data.draw(v)
+            if value is not OmitArgument:
+                kwargs[k] = value
+                arg_labels |= arg_label
 
         try:
             obj = self.target(*args, **kwargs)
@@ -1632,12 +1639,11 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
                 f"Required keys overlap with optional keys in a TypedDict:"
                 f" {required=}, {optional=}"
             )
-        if (
-            (not anns)
-            and thing.__annotations__
-            and ".<locals>." in getattr(thing, "__qualname__", "")
-        ):
-            raise InvalidArgument("Failed to retrieve type annotations for local type")
+        if unresolved := (required | optional) - anns.keys():
+            raise InvalidArgument(
+                f"Could not resolve the type annotations of {thing!r} for "
+                f"{', '.join(map(repr, sorted(unresolved)))}"
+            )
         return fixed_dictionaries(  # type: ignore
             mapping={k: v for k, v in anns.items() if k in required},
             optional={k: v for k, v in anns.items() if k in optional},
@@ -1708,9 +1714,18 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
             hints = {}
             params = {}
 
+        # Pydantic, msgspec, etc. describe their arguments with a __signature__, where
+        # a default might be a placeholder which is not valid as an argument.
+        placeholder_defaults = getattr(thing, "__signature__", None) is not None
+        # pyrefly: ignore [missing-attribute]
+        undefined = getattr(
+            sys.modules.get("pydantic_core"), "PydanticUndefined", Parameter.empty
+        )
         posonly_args = []
         kwargs = {}
         for k, p in params.items():
+            if p.default is undefined:
+                p = p.replace(default=Parameter.empty)
             if (
                 p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
                 and k in hints
@@ -1718,7 +1733,10 @@ def _from_type(thing: type[Ex]) -> SearchStrategy[Ex]:
             ):
                 ps = from_type_guarded(hints[k])
                 if p.default is not Parameter.empty and ps is not ...:
-                    ps = just(p.default) | ps
+                    if not placeholder_defaults:
+                        ps = just(p.default) | ps
+                    elif p.kind is not Parameter.POSITIONAL_ONLY:
+                        ps = just(OmitArgument) | ps
                 if p.kind is Parameter.POSITIONAL_ONLY:
                     # builds() doesn't infer strategies for positional args, so:
                     if ps is ...:  # pragma: no cover  # rather fiddly to test
