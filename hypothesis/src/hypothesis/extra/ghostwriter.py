@@ -113,6 +113,7 @@ from hypothesis.strategies._internal.core import BuildsStrategy
 from hypothesis.strategies._internal.deferred import DeferredStrategy
 from hypothesis.strategies._internal.flatmapped import FlatMapStrategy
 from hypothesis.strategies._internal.lazy import LazyStrategy, unwrap_strategies
+from hypothesis.strategies._internal.shared import SharedStrategy
 from hypothesis.strategies._internal.strategies import (
     FilteredStrategy,
     MappedStrategy,
@@ -604,7 +605,11 @@ def _imports_for_object(obj):
     """Return the imports for `obj`, which may be empty for e.g. lambdas"""
     if type(obj) is getattr(types, "UnionType", object()):
         imports = set().union(*map(_imports_for_object, obj.__args__))
-        return {imp if isinstance(imp, str) else imp[0] for imp in imports}
+        # The repr uses dotted names, except for NoneType as an argument to a member.
+        return {
+            imp if isinstance(imp, str) or imp[1] == "NoneType" else imp[0]
+            for imp in imports
+        }
     if isinstance(obj, (re.Pattern, re.Match)):
         return {"re"}
     if isinstance(obj, st.SearchStrategy):
@@ -683,6 +688,8 @@ def _imports_for_strategy(strategy):
     if isinstance(strategy, FlatMapStrategy):
         imports |= _imports_for_strategy(strategy.base)
         imports |= _imports_for_object(strategy.expand)
+    if isinstance(strategy, SharedStrategy):
+        imports |= _imports_for_strategy(strategy.base)
 
     # recurse through one_of to handle e.g. from_type(Optional[Foo])
     if isinstance(strategy, OneOfStrategy):
@@ -768,7 +775,8 @@ def _valid_syntax_repr(strategy):
 
 # When we ghostwrite for a module, we want to treat that as the __module__ for
 # each function, rather than whichever internal file it was actually defined in.
-KNOWN_FUNCTION_LOCATIONS: dict[object, str] = {}
+# NoneType claims to be from `builtins`, but isn't available there.
+KNOWN_FUNCTION_LOCATIONS: dict[object, str] = {types.NoneType: "types"}
 
 
 def _get_module_helper(obj):
@@ -1058,6 +1066,14 @@ def _parameter_to_annotation(parameter: Any) -> _AnnotationData | None:
             except Exception:
                 return None
         return _parameter_to_annotation(forwarded_value)
+
+    # The type parameters of e.g. `def f[T](x: T)` can't be accessed from elsewhere.
+    if (
+        isinstance(parameter, TypeVar)
+        and getattr(sys.modules.get(parameter.__module__), parameter.__name__, None)
+        is not parameter
+    ):
+        return None
 
     # the arguments of Callable are in a list
     if isinstance(parameter, list):

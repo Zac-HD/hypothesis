@@ -13,6 +13,7 @@ import builtins
 import dataclasses
 import enum
 import functools
+import importlib
 import inspect
 import json
 import logging
@@ -24,7 +25,15 @@ import sys
 import time
 import unittest
 import unittest.mock
-from collections.abc import KeysView, Mapping, Sequence, Sized, ValuesView
+from collections.abc import (
+    Awaitable,
+    Callable,
+    KeysView,
+    Mapping,
+    Sequence,
+    Sized,
+    ValuesView,
+)
 from decimal import Decimal
 from pathlib import Path
 from textwrap import dedent
@@ -174,6 +183,9 @@ class Foo:
     foo: str = attr.ib()
 
 
+T = TypeVar("T")
+
+
 def takes_attrs_class(x: Foo) -> None:
     pass
 
@@ -247,6 +259,10 @@ def mapping_to_non_resolvable_arg(x: Mapping[str, NotResolvable]) -> None:
     pass
 
 
+def callback_non_resolvable_arg(x: Callable[[], Awaitable[None]] | None) -> None:
+    pass
+
+
 @pytest.mark.parametrize("annotate", [True, False])
 @pytest.mark.parametrize(
     "func",
@@ -255,6 +271,7 @@ def mapping_to_non_resolvable_arg(x: Mapping[str, NotResolvable]) -> None:
         optional_non_resolvable_arg,
         nested_union_non_resolvable_arg,
         mapping_to_non_resolvable_arg,
+        callback_non_resolvable_arg,
     ],
 )
 def test_non_resolvable_types_are_valid_expressions(func, annotate):
@@ -262,6 +279,30 @@ def test_non_resolvable_types_are_valid_expressions(func, annotate):
     assert "st.from_type(" in source_code
     # Constructing a from_type() strategy is fine even if we can't resolve it.
     get_test_function(source_code)
+
+
+def takes_typevar(x: T, y: T | None = None) -> None:
+    pass
+
+
+def takes_local_typevar(x: TypeVar("LocalT"), y: list[TypeVar("LocalT")]) -> None:
+    pass
+
+
+@pytest.mark.parametrize("func", [takes_typevar, takes_local_typevar])
+def test_unconstrained_typevars(func):
+    run_ghostwritten_tests(ghostwriter.fuzz(func))
+
+
+@pytest.mark.skipif(sys.version_info[:2] < (3, 12), reason="PEP 695 syntax")
+def test_type_parameter_syntax(tmp_path, monkeypatch):
+    (tmp_path / "pep695_for_fuzz_test.py").write_text(
+        "def f[T](x: T, y: list[T] | None, z: dict[str, T]) -> T:\n    return x\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+    mod = importlib.import_module("pep695_for_fuzz_test")
+    run_ghostwritten_tests(ghostwriter.magic(mod))
 
 
 def test_socket_module():
@@ -665,9 +706,6 @@ def test_gets_public_location_not_impl_location():
 
 class ForwardRefA:
     pass
-
-
-T = TypeVar("T")
 
 
 @pytest.mark.parametrize(
