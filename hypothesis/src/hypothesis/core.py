@@ -61,6 +61,7 @@ from hypothesis.errors import (
     DeadlineExceeded,
     DidNotReproduce,
     FailedHealthCheck,
+    Flaky,
     FlakyFailure,
     FlakyReplay,
     Found,
@@ -106,6 +107,7 @@ from hypothesis.internal.escalation import (
     get_trimmed_traceback,
     is_hypothesis_file,
 )
+from hypothesis.internal.flaky_state import StateSnapshot
 from hypothesis.internal.healthcheck import fail_health_check
 from hypothesis.internal.observability import (
     Coverage,
@@ -1514,12 +1516,16 @@ class StateForActualGivenExecution:
             thread_overlap=self.thread_overlap,
         )
         self._runner = runner
+        snapshot = StateSnapshot(self.test, self.stuff.selfy)
         # Use the Conjecture engine to run the test function many times
         # on different inputs.
         with PRNGSession() as session:
             self._prng_session = session
             try:
                 runner.run()
+            except Flaky as err:
+                snapshot.explain(err)
+                raise
             finally:
                 self._prng_session = None
         note_statistics(runner.statistics)
@@ -1722,6 +1728,10 @@ class StateForActualGivenExecution:
                         f"{reproduction_decorator(falsifying_test_case.choices)} "
                         "as a decorator on your test function"
                     )
+
+        for error in errors_to_report:
+            if isinstance(error.exception, Flaky):
+                snapshot.explain(error.exception)
 
         _raise_to_user(
             errors_to_report,
