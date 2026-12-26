@@ -1387,35 +1387,46 @@ def integer_array_indices(
     )
 
 
-def _unpack_dtype(dtype):
-    dtype_args = getattr(dtype, "__args__", ())
-    if dtype_args and not is_a_union(dtype):
-        assert len(dtype_args) == 1
-        if isinstance(dtype_args[0], TypeVar):
-            # numpy.dtype[+ScalarType]
-            assert dtype_args[0].__bound__ == np.generic
-            dtype = Any
-        else:
-            # plain dtype
-            dtype = dtype_args[0]
-    return dtype
+# Numpy's abstract scalar types cannot be converted to a dtype.
+_ABSTRACT_SCALAR_DTYPES: dict[Any, st.SearchStrategy[np.dtype]] = {
+    np.generic: scalar_dtypes(),
+    np.number: (
+        integer_dtypes()
+        | unsigned_integer_dtypes()
+        | floating_dtypes()
+        | complex_number_dtypes()
+    ),
+    np.integer: integer_dtypes() | unsigned_integer_dtypes(),
+    np.signedinteger: integer_dtypes(),
+    np.unsignedinteger: unsigned_integer_dtypes(),
+    np.inexact: floating_dtypes() | complex_number_dtypes(),
+    np.floating: floating_dtypes(),
+    np.complexfloating: complex_number_dtypes(),
+}
 
 
-def _dtype_from_args(args):
-    if len(args) <= 1:
-        # Zero args: ndarray, _SupportsArray
-        # One arg: ndarray[type], _SupportsArray[type]
-        dtype = _unpack_dtype(args[0]) if args else Any
-    else:
-        # Two args: ndarray[shape, type], NDArray[*]
-        assert len(args) == 2
-        dtype = _unpack_dtype(args[1])
-
-    if dtype is Any:
+def _dtypes_from_annotation(thing):
+    if get_origin(thing) is np.dtype:
+        (thing,) = get_args(thing)
+    if isinstance(thing, TypeVar):
+        if thing.__constraints__:
+            return st.one_of(*map(_dtypes_from_annotation, thing.__constraints__))
+        thing = thing.__bound__ or Any
+    if is_a_union(thing):
+        return st.one_of(*map(_dtypes_from_annotation, get_args(thing)))
+    if thing is Any:
         return scalar_dtypes()
-    elif is_a_union(dtype):
-        return dtype
-    return np.dtype(dtype)
+    thing = get_origin(thing) or thing  # e.g. np.floating[Any] -> np.floating
+    if thing in _ABSTRACT_SCALAR_DTYPES:
+        return _ABSTRACT_SCALAR_DTYPES[thing]
+    return st.just(np.dtype(thing))
+
+
+def _shapes_from_annotation(thing):
+    sides = get_args(thing)
+    if get_origin(thing) is tuple and all(side is int for side in sides):
+        return array_shapes(min_dims=len(sides), max_dims=len(sides))
+    return array_shapes(max_dims=2)
 
 
 def _from_type(thing: type[Ex]) -> st.SearchStrategy[Ex] | None:
@@ -1484,6 +1495,10 @@ def _from_type(thing: type[Ex]) -> st.SearchStrategy[Ex] | None:
             st.recursive(st.from_type(np.ndarray), extend=st.tuples),
         )
 
+    scalar_type = get_origin(thing) or thing
+    if scalar_type in _ABSTRACT_SCALAR_DTYPES:
+        return _ABSTRACT_SCALAR_DTYPES[scalar_type].flatmap(from_dtype)
+
     if isinstance(thing, type) and issubclass(thing, np.generic):
         dtype = np.dtype(thing)
         return from_dtype(dtype) if dtype.kind not in "OV" else None
@@ -1512,8 +1527,11 @@ def _from_type(thing: type[Ex]) -> st.SearchStrategy[Ex] | None:
     # note: get_origin(np.typing.NDArray[np.int64]) is np.ndarray in numpy < 2.5.0,
     # but is np.typing.NDArray in numpy >= 2.5.0. Support both here.
     if origin in [np.typing.NDArray, np.ndarray, _SupportsArray]:
-        dtype = _dtype_from_args(args)
-        return arrays(dtype, array_shapes(max_dims=2))  # type: ignore[return-value]
+        # The args may be (), (dtype,), or for ndarray only (shape, dtype)
+        assert len(args) <= 2
+        dtypes = _dtypes_from_annotation(args[-1] if args else Any)
+        shapes = _shapes_from_annotation(args[0] if len(args) == 2 else Any)
+        return arrays(dtypes, shapes)  # type: ignore[return-value]
 
     # We didn't find a type to resolve, continue
     return None
