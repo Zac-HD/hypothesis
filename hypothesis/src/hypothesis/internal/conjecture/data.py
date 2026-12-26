@@ -93,6 +93,7 @@ from hypothesis.utils.threading import ThreadLocal
 from hypothesis.vendor.pretty import ArgLabelsT
 
 if TYPE_CHECKING:
+    from hypothesis.internal.crashes import ChoiceLog
     from hypothesis.strategies import SearchStrategy
     from hypothesis.strategies._internal.core import DataObject
     from hypothesis.strategies._internal.random import RandomState
@@ -835,6 +836,10 @@ class ConjectureData:
             None
         )
 
+        # Each choice is appended to this log, if set, in case this test case kills
+        # the process.
+        self.choice_log: ChoiceLog | None = None
+
         self._sampled_from_all_strategies_elements_message: (
             tuple[str, object] | None
         ) = None
@@ -1026,6 +1031,8 @@ class ConjectureData:
             self.__span_record.record_choice()
             self._nodes.append(node)
             self.length += size
+            if self.choice_log is not None:
+                self.choice_log.append(value)
 
         return value
 

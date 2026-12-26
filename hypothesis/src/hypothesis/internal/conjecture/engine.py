@@ -27,6 +27,7 @@ from hypothesis.database import (
     ExampleDatabase,
     choices_from_bytes,
     choices_to_bytes,
+    crash_key,
     pareto_key,
     unshrunk_key,
 )
@@ -36,6 +37,7 @@ from hypothesis.errors import (
     FlakyStrategyDefinition,
     HypothesisException,
     InvalidArgument,
+    ProcessCrash,
     StopTest,
 )
 from hypothesis.internal.cache import LRUReusedCache
@@ -75,6 +77,7 @@ from hypothesis.internal.conjecture.providers import (
     PrimitiveProvider,
 )
 from hypothesis.internal.conjecture.shrinker import Shrinker, ShrinkPredicateT, sort_key
+from hypothesis.internal.crashes import ChoiceLog, recover_choices
 from hypothesis.internal.escalation import (
     InterestingOrigin,
     abort_exceptions_to_reraise,
@@ -314,6 +317,11 @@ class ConjectureRunner:
         self.random: Random = random or Random(_random.getrandbits(128))
         self.database_key: bytes | None = database_key
         self.ignore_limits: bool = ignore_limits
+        self.choice_log: ChoiceLog | None = None
+        # Whether to run each test case in a child process first, because some
+        # test case has killed an earlier process.
+        self.check_for_crashes: bool = False
+        self.recovered_crash: bool = False
         self.thread_overlap = {} if thread_overlap is None else thread_overlap
 
         # Global dict of per-phase statistics, and a list of per-call stats
@@ -631,6 +639,10 @@ class ConjectureRunner:
         # just return in the _backend_cannot_proceed branch.
         finally_early_return = False
 
+        # The log needs concrete values, so we can't use it with symbolic backends
+        if self.choice_log is not None and not data.provider.avoid_realization:
+            data.choice_log = self.choice_log
+
         try:
             self.__stoppable_test_function(data)
         except KeyboardInterrupt:
@@ -668,6 +680,8 @@ class ConjectureRunner:
             self.save_choices(data.choices)
             raise
         finally:
+            if data.choice_log is not None:
+                data.choice_log.clear()
             # No branch, because if we're interrupted we always raise
             # the KeyboardInterrupt, never continue to the code below.
             if not interrupted:  # pragma: no branch
@@ -1040,10 +1054,17 @@ class ConjectureRunner:
 
     def run(self) -> None:
         with local_settings(self.settings):
+            if self.has_existing_test_cases():
+                assert self.database_key is not None
+                self.choice_log = ChoiceLog.create(self.database_key)
             try:
                 self._run()
             except RunIsComplete:
                 pass
+            finally:
+                if self.choice_log is not None:
+                    self.choice_log.close()
+                    self.choice_log = None
             for v in self.interesting_test_cases.values():
                 self.debug_data(v)
             self.debug(
@@ -1060,6 +1081,32 @@ class ConjectureRunner:
     def has_existing_test_cases(self) -> bool:
         return self.database is not None and Phase.reuse in self.settings.phases
 
+    def replay_crashes(self) -> None:
+        """Retry any test cases which killed an earlier process, in a child process."""
+        assert self.database is not None
+        assert self.database_key is not None
+        key = crash_key(self.database_key)
+        for recovered in recover_choices(self.database_key):
+            self.database.save(key, recovered)
+            self.recovered_crash = True
+
+        still_crashes = False
+        for existing in sorted(self.database.fetch(key), key=shortlex):
+            self.check_for_crashes = True
+            choices = choices_from_bytes(existing)
+            if choices is not None:
+                data = self.cached_test_function(choices, suffix_limit=None)
+                if (
+                    isinstance(data, ConjectureResult)
+                    and data.interesting_origin is not None
+                    and data.interesting_origin.exc_type is ProcessCrash
+                ):
+                    still_crashes = True
+                    continue
+            # It's been fixed, or something else (e.g. a CI timeout) killed us.
+            self.database.delete(key, existing)
+        self.check_for_crashes = still_crashes
+
     def reuse_existing_test_cases(self) -> None:
         """If appropriate (we have a database and have been told to use it),
         try to reload existing test cases from the database.
@@ -1073,6 +1120,7 @@ class ConjectureRunner:
         """
         if self.has_existing_test_cases():
             self.debug("Reusing test cases from database")
+            self.replay_crashes()
             # We have to do some careful juggling here. We have two database
             # corpora: The shrunk and unshrunk. The shrunk corpus is a
             # small set of minimized test cases each of which has at one point
@@ -1590,8 +1638,9 @@ class ConjectureRunner:
             self.reuse_existing_test_cases()
         # Fast path for development: If the database gave us interesting
         # test cases from the previously stored shrunk key, don't try
-        # shrinking it again as it's unlikely to work.
-        if self.reused_previously_shrunk_test_case:
+        # shrinking it again as it's unlikely to work.  (unless it's from a process
+        # which was killed, in which case nobody has tried to shrink it yet)
+        if self.reused_previously_shrunk_test_case and not self.recovered_crash:
             self.exit_with(ExitReason.finished)
         # ...but we should use the supplied provider when generating...
         self._switch_to_hypothesis_provider = False

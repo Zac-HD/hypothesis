@@ -75,6 +75,10 @@ def pareto_key(key: bytes) -> bytes:
     return key + b".pareto"
 
 
+def crash_key(key: bytes) -> bytes:
+    return key + b".crash"
+
+
 def covering_key(key: bytes) -> bytes:
     """The key for the minimal covering examples of ``key``."""
     return key + b".hypofuzz.corpus"

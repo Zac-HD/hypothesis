@@ -96,6 +96,7 @@ from hypothesis.internal.conjecture.providers import (
     PrimitiveProvider,
 )
 from hypothesis.internal.conjecture.shrinker import sort_key
+from hypothesis.internal.crashes import check_for_crash
 from hypothesis.internal.entropy import PRNGSession, deterministic_PRNG
 from hypothesis.internal.escalation import (
     InterestingOrigin,
@@ -1218,6 +1219,8 @@ class StateForActualGivenExecution:
             # `result` to still be set in these cases.
             result = None
             with data.provider.per_test_case_context_manager():
+                if self._runner is not None and self._runner.check_for_crashes:
+                    run = partial(self._run_after_checking_for_crashes, run)
                 # Run the test function once, via the executor hook.
                 # In most cases this will delegate straight to `run(data)`.
                 result = self.test_runner(data, run)
@@ -1251,6 +1254,11 @@ class StateForActualGivenExecution:
                 [exception],
             )
         return result
+
+    @staticmethod
+    def _run_after_checking_for_crashes(run, data):
+        check_for_crash(run, data)
+        return run(data)
 
     def _flaky_replay_to_failure(
         self, err: FlakyReplay, context: BaseException

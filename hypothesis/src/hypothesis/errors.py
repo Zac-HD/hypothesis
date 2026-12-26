@@ -81,6 +81,16 @@ class Flaky(_Trimmable):
     """
 
 
+class ProcessCrash(_Trimmable):
+    """
+    This test case killed the Python process, for example with a segfault or by
+    calling :func:`python:os._exit`.
+
+    Hypothesis can only raise this after an earlier run of the same test was killed,
+    because it then runs each test case in a child process first.
+    """
+
+
 class FlakyReplay(Flaky):
     """Internal error raised by the conjecture engine if flaky failures are
     detected during replay.
