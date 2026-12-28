@@ -8,6 +8,7 @@
 # v. 2.0. If a copy of the MPL was not distributed with this file, You can
 # obtain one at https://mozilla.org/MPL/2.0/.
 
+import argparse
 import json
 import os
 import pathlib
@@ -1172,6 +1173,66 @@ def check_abi3t(*args):
         for version in ["3.15", "3.15t"]:
             env = "py" + version.replace(".", "") + "-cover"
             run_tox(env, PYTHONS[version], f"--installpkg={wheel}", *args)
+
+
+def fuzz_benchmark_python(version):
+    """The Python of a virtualenv with this version of Hypothesis, which is either
+    a release from PyPI or anything that git can resolve to a commit."""
+    if is_release := re.fullmatch(r"\d+\.\d+\.\d+", version):
+        name = version
+    else:
+        name = subprocess.check_output(
+            ["git", "rev-parse", "--verify", f"{version}^{{commit}}"],
+            cwd=ROOT,
+            text=True,
+            encoding="utf-8",
+        ).strip()
+    env = Path(os.environ["VIRTUALENVS"]) / f"fuzz-benchmark-{name}"
+    python = env / "bin" / "python"
+    installed = env / "installed"
+    if installed.exists():
+        return python
+
+    shutil.rmtree(env, ignore_errors=True)
+    subprocess.check_call(["uv", "venv", "--python", sys.executable, env])
+    pip_install = ["uv", "pip", "install", "--python", python]
+    # so that both versions have the same dependencies
+    subprocess.check_call([*pip_install, "-r", ROOT / "requirements" / "hypofuzz.txt"])
+    if is_release:
+        subprocess.check_call([*pip_install, f"hypothesis=={version}"])
+    else:
+        install.ensure_rustc(ci_version_rust)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "source.tar"
+            subprocess.check_call(
+                ["git", "archive", "--output", archive, name, "hypothesis"], cwd=ROOT
+            )
+            shutil.unpack_archive(archive, tmp, filter="data")
+            subprocess.check_call(
+                [*pip_install, Path(tmp) / "hypothesis"],
+                env={**os.environ, **rust_build_env(profile="release")},
+            )
+    installed.touch()
+    return python
+
+
+@task()
+def benchmark_fuzz(*args):
+    """Compare how well two versions of HypoFuzz cover some tests. For details,
+    see hypothesis/benchmark/fuzzing/README.md."""
+    parser = argparse.ArgumentParser(
+        prog="./build.sh benchmark-fuzz",
+        epilog="Any other arguments are for hypothesis/benchmark/fuzzing/run.py",
+    )
+    parser.add_argument("--old", required=True, help="release or git revision")
+    parser.add_argument("--new", default="HEAD", help="release or git revision")
+    versions, args = parser.parse_known_args(args)
+    pythons = [
+        *("--old", fuzz_benchmark_python(versions.old)),
+        *("--new", fuzz_benchmark_python(versions.new)),
+    ]
+    script = HYPOTHESIS / "benchmark" / "fuzzing" / "run.py"
+    subprocess.check_call([sys.executable, script, *pythons, *args])
 
 
 @task()
