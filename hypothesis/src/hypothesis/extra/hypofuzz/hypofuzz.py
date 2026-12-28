@@ -76,6 +76,7 @@ from hypothesis.extra.hypofuzz.database import (
     WorkerProgress,
     convert_db_key,
 )
+from hypothesis.extra.hypofuzz.forecast import Evidence, History, forecasts
 from hypothesis.extra.hypofuzz.provider import HypofuzzProvider
 from hypothesis.extra.hypofuzz.utils import (
     environment,
@@ -145,10 +146,10 @@ class SkippedDuringSetup(Exception):
 
 
 class PeerSummary(NamedTuple):
-    # The evidence from every worker which tested our version of the code, as if
+    # The history of every worker which tested our version of the code, as if
     # they had taken turns in the order that they last saved it, and when the last
     # of them did.
-    rate: BehaviorRate
+    history: History
     saved_at: float
     # about how long it would take us to catch up with them
     replay_seconds: float
@@ -196,14 +197,14 @@ class PeerProgress:
     def summary(self, *, code_version: str) -> PeerSummary:
         key = (self._version, code_version)
         if self._summary is None or self._summary[0] != key:
-            rate = BehaviorRate()
+            history = History()
             saved_at = replay_seconds = 0.0
             for progress in sorted(self.by_worker.values(), key=lambda p: p.timestamp):
                 replay_seconds = max(replay_seconds, progress.replay_seconds)
                 if progress.code_version == code_version:
-                    rate.extend(progress)
+                    history.extend(progress.seconds, progress.discovered_at)
                     saved_at = progress.timestamp
-            self._summary = (key, PeerSummary(rate, saved_at, replay_seconds))
+            self._summary = (key, PeerSummary(history, saved_at, replay_seconds))
         return self._summary[1]
 
 
@@ -269,11 +270,10 @@ class FuzzTarget:
         # the unittest.TestCase instance on which we have called setUp, if any.
         self._test_case: unittest.TestCase | None = None
 
-        # Our posterior over how quickly new inputs are discovering behaviors for
-        # this target, from what this worker has seen of it...
-        self.rate = BehaviorRate()
-        # ...and what others have, for the version of the code we're testing.
+        # What other workers have done with this target.
         self.peers = PeerProgress()
+        self._evidence: tuple[Any, Evidence] | None = None
+        self._had_first_look = False
         self.provider.is_shared = lambda: self.peers.count_active > 0
         self.code_version = ""
         self._saved_progress: WorkerProgress | None = None
@@ -607,37 +607,47 @@ class FuzzTarget:
         if perf_counter() > self.stop_shrinking_at:
             raise HitShrinkTimeoutError
 
-    def _update_rates(self) -> None:
-        """Update our posterior with what we've discovered since last time."""
-        by_origin = self.provider.behaviors_by_origin
-        self.rate.observe(by_origin[None], self.provider.elapsed_time_mutated)
+    @property
+    def history(self) -> History:
+        """What this worker has discovered from new inputs to this target."""
+        return self.provider.history
 
     def update_prior(self, prior: FirstLookPrior) -> None:
         """Update the prior for other targets, if this is our first look at this
         one, and nobody else got there before us."""
-        first_look = self.rate.total_seconds == 0
-        self._update_rates()
-        if (
-            first_look
-            and self.pooled_rate(prior).total_seconds == self.rate.total_seconds
-        ):
+        if self._had_first_look or not self.history.seconds:
+            return
+        self._had_first_look = True
+        if not self.peers.summary(code_version=self.code_version).history.seconds:
             prior.update(
-                behaviors=self.rate.total_behaviors, seconds=self.rate.total_seconds
+                behaviors=self.provider.behaviors_by_origin[None],
+                seconds=self.history.seconds,
             )
 
-    def pooled_rate(self, prior: FirstLookPrior) -> BehaviorRate:
-        """Our posterior given the evidence from every worker."""
+    def evidence(self) -> Evidence:
+        """What we know from the history of every worker, for the version of the
+        code that we're testing."""
         peers = self.peers.summary(code_version=self.code_version)
-        # the prior is worth one behavior, so it stops mattering soon after anyone
-        # starts on this target.
-        pooled = BehaviorRate(prior_seconds=prior.seconds_per_behavior)
         saved = self._saved_progress
         ours_is_older = saved is not None and saved.timestamp < peers.saved_at
-        for rate in (
-            (self.rate, peers.rate) if ours_is_older else (peers.rate, self.rate)
-        ):
-            pooled.extend(rate)
-        return pooled
+        # We ask for this every time we choose a target, but at most a few of them
+        # have changed since the last time.
+        key = (
+            peers.history,
+            self.history.seconds,
+            len(self.history.discovered_at),
+            ours_is_older,
+        )
+        if self._evidence is None or self._evidence[0] != key:
+            pooled = History()
+            for history in (
+                (self.history, peers.history)
+                if ours_is_older
+                else (peers.history, self.history)
+            ):
+                pooled.extend(history.seconds, history.discovered_at)
+            self._evidence = (key, Evidence(pooled))
+        return self._evidence[1]
 
     @property
     def replay_cost(self) -> float:
@@ -654,12 +664,11 @@ class FuzzTarget:
     def save_progress(self, *, committed_seconds: float = 0.0) -> None:
         """Tell other workers what we know about this target, and how long we're
         about to fuzz it for."""
-        self._update_rates()
         previous = self._saved_progress
         if (
             previous is not None
             and not (committed_seconds or previous.committed_seconds)
-            and self.rate.total_seconds < 2 * previous.total_seconds
+            and self.history.seconds < 2 * previous.seconds
             and previous.timestamp > wall_time() - PROGRESS_EXPIRY / 2
         ):
             # We might visit a target many times, and what we learn from each visit
@@ -677,10 +686,8 @@ class FuzzTarget:
             timestamp=wall_time(),
             code_version=self.code_version,
             committed_seconds=committed_seconds,
-            behaviors=self.rate.behaviors,
-            seconds=self.rate.seconds,
-            total_behaviors=self.rate.total_behaviors,
-            total_seconds=self.rate.total_seconds,
+            seconds=self.history.seconds,
+            discovered_at=self.history.discovered_at.copy(),
             replay_seconds=replay_seconds,
         )
         self.database.progress.save(
@@ -800,8 +807,8 @@ class FuzzWorker:
         self._switch_cost.update(perf_counter() - start)
 
     def _choose_target(self) -> FuzzTarget:
-        """Choose the target which we expect to discover the most behaviors, if
-        we fuzz it for long enough to make switching to it worthwhile."""
+        """Choose the target which we expect to make the most discoveries, if we
+        fuzz it for long enough to make switching to it worthwhile."""
         targets = self.valid_targets
         current = self._current_target
         now = perf_counter()
@@ -811,18 +818,24 @@ class FuzzWorker:
 
         for target in targets:
             target.update_prior(self._prior)
-        rates = [target.pooled_rate(self._prior) for target in targets]
+        evidence = [target.evidence() for target in targets]
+        ages = [e.seconds for e in evidence]
+        forecast = iter(forecasts([e for e in evidence if e.seconds]))
+        # Until anyone has fuzzed a target, expect as much of it as we found when we
+        # first looked at others. That counts behaviors, rather than discoveries, so
+        # it favors new targets: a first look finds many behaviors at once.
+        first_look = BehaviorRate(prior_seconds=self._prior.seconds_per_behavior)
 
         switch_cost = self._switch_cost.seconds
         if current in targets:
-            age = rates[targets.index(current)].total_seconds
+            age = ages[targets.index(current)]
         else:
-            age = sum(rate.total_seconds for rate in rates) / len(rates)
+            age = sum(ages) / len(ages)
 
         samples = []
         costs = []
         horizons = []
-        for target, rate in zip(targets, rates, strict=True):
+        for target, target_age in zip(targets, ages, strict=True):
             replay_cost = target.replay_cost
             horizon_cost = switch_cost + replay_cost
             # We commit for at least long enough to get something done after the
@@ -834,7 +847,7 @@ class FuzzWorker:
                 horizon_cost + MIN_COMMITMENT,
             )
             horizons.append(horizon)
-            if not rate.total_seconds:
+            if not target_age:
                 # Nobody has fuzzed this version of the code, so replaying the corpus
                 # is how we'd find out what has changed. It's worth the time.
                 replay_cost = 0
@@ -845,17 +858,17 @@ class FuzzWorker:
                 + (switch_cost if current in targets and target is not current else 0)
             )
             samples.append(
-                rate.sample(self.random)
+                (next(forecast) if target_age else first_look).sample(self.random)
                 * crowding(
                     workers=target.peers.count_active,
-                    age=rate.prior_seconds + rate.total_seconds,
+                    age=first_look.prior_seconds + target_age,
                     horizon=horizon,
                 )
             )
         chosen = thompson_sample(targets, samples, costs=costs, horizons=horizons)
         horizon = horizons[targets.index(chosen)]
         self._choose_target_at = perf_counter() + horizon
-        if horizon > chosen.rate.total_seconds:
+        if horizon > chosen.history.seconds:
             # We'll spend longer on this than we have so far, so tell the other
             # workers, to make them less likely to choose it as well.
             chosen.save_progress(committed_seconds=horizon)

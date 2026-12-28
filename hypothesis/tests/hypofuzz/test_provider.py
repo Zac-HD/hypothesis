@@ -806,7 +806,7 @@ def test_credits_the_source_of_each_input(source, monkeypatch):
     _assert_priority(target, [])
     # but we had no choice of source, because there was nothing to mutate
     for rate in provider.source_rates.values():
-        assert rate.total_behaviors == rate.total_seconds == 0
+        assert rate.behaviors == rate.total_seconds == 0
 
     # Before Python 3.12 we would trace functions defined here, but not a Mock, and
     # they only run the first time, so each input would look unstable.
@@ -821,13 +821,13 @@ def test_credits_the_source_of_each_input(source, monkeypatch):
     target.run_one()
     seconds = rate.total_seconds
     assert seconds > 0
-    assert rate.total_behaviors == 0
+    assert rate.behaviors == 0
     _assert_priority(target, [QueuePriority.STABILITY])
     target.run_one()
-    assert rate.total_behaviors == 2
+    assert rate.behaviors == 2
     # re-executing for stability isn't time spent on this source
     assert rate.total_seconds == seconds
-    assert other.total_behaviors == other.total_seconds == 0
+    assert other.behaviors == other.total_seconds == 0
 
 
 def test_an_empty_mutant_is_a_fresh_input(monkeypatch):
@@ -843,10 +843,10 @@ def test_an_empty_mutant_is_a_fresh_input(monkeypatch):
     monkeypatch.setattr(provider, "_choose_source", choose)
     monkeypatch.setattr(provider.corpus, "mutant", Mock(return_value=()))
     before = provider.source_rates[InputSource.BLACKBOX].total_seconds
-    elapsed = provider.elapsed_time_mutated
+    elapsed = provider.history.seconds
     target.run_one()
     after = provider.source_rates[InputSource.BLACKBOX].total_seconds
-    assert after - before == pytest.approx(provider.elapsed_time_mutated - elapsed)
+    assert after - before == pytest.approx(provider.history.seconds - elapsed)
 
 
 def test_replayed_inputs_have_no_source():
@@ -859,4 +859,4 @@ def test_replayed_inputs_have_no_source():
     target.run_one()
     assert "event:10" in target.provider.corpus.behavior_counts
     for rate in target.provider.source_rates.values():
-        assert rate.total_behaviors == rate.total_seconds == 0
+        assert rate.behaviors == rate.total_seconds == 0

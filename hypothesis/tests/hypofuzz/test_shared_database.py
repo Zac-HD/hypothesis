@@ -24,7 +24,7 @@ from hypothesis import event, given, settings, strategies as st
 from hypothesis._settings import local_settings
 from hypothesis.database import InMemoryExampleDatabase, choices_to_bytes
 from hypothesis.extra.hypofuzz import hypofuzz, provider
-from hypothesis.extra.hypofuzz.bayes import BehaviorRate, FirstLookPrior
+from hypothesis.extra.hypofuzz.bayes import FirstLookPrior
 from hypothesis.extra.hypofuzz.collection import collect_tests
 from hypothesis.extra.hypofuzz.corpus import Choices
 from hypothesis.extra.hypofuzz.database import (
@@ -39,6 +39,7 @@ from hypothesis.extra.hypofuzz.database.database import (
     corpus_key,
     rolling_observations_key,
 )
+from hypothesis.extra.hypofuzz.forecast import Evidence, History, forecasts
 from hypothesis.extra.hypofuzz.hypofuzz import (
     PROGRESS_EXPIRY,
     FuzzTarget,
@@ -59,10 +60,8 @@ PROGRESS = WorkerProgress(
     timestamp=0.0,
     code_version="v1",
     committed_seconds=60.0,
-    behaviors=5.0,
-    seconds=50.0,
-    total_behaviors=10.0,
-    total_seconds=100.0,
+    seconds=100.0,
+    discovered_at=[1.0, 2.0, 4.0, 60.0],
     replay_seconds=0.0,
 )
 
@@ -408,14 +407,14 @@ def test_replaces_its_own_progress(db):
 
     def saved():
         (only,) = db.progress.fetch(target.database_key)
-        return only.sequence, only.committed_seconds, only.total_seconds
+        return only.sequence, only.committed_seconds, only.seconds
 
     assert saved() == (1, 0, 0)
-    target.rate.update(behaviors=1, seconds=10)
+    target.history.extend(10, [5])
     target.save_progress()
     assert saved() == (2, 0, 10)
     # but not for a little more evidence, unless we're still finding it
-    target.rate.update(behaviors=1, seconds=9)
+    target.history.extend(9, [5])
     target.save_progress()
     assert saved() == (2, 0, 10)
     target.save_progress(committed_seconds=5)
@@ -448,13 +447,17 @@ def test_peer_progress(monkeypatch):
 def test_pools_evidence_about_the_same_code(db):
     target = new_target(sometimes_broken, db)
     target.code_version = "v1"
-    assert target.pooled_rate(FirstLookPrior()).total_seconds == 0
+    assert target.evidence().seconds == 0
     target.peers.update(progress())
     target.peers.update(progress(worker_uuid="other", code_version="v2"))
-    assert target.pooled_rate(FirstLookPrior()).total_seconds == 100
-    assert target.pooled_rate(FirstLookPrior()).total_behaviors == 10
-    target.rate.update(behaviors=1, seconds=20)
-    assert target.pooled_rate(FirstLookPrior()).total_seconds == 120
+    evidence = target.evidence()
+    assert evidence.seconds == 100
+    # which we remember until it changes
+    assert target.evidence() is evidence
+    target.history.extend(20, [5])
+    assert target.evidence().seconds == 120
+    both = Evidence(History(120, [*PROGRESS.discovered_at, 105]))
+    assert target.evidence().scores == both.scores
 
 
 def worker_with_targets(db, n):
@@ -477,7 +480,7 @@ def count_choices(worker, n=200):
 
 def test_avoids_new_targets_which_others_are_fuzzing(db):
     worker, (a, _) = worker_with_targets(db, 2)
-    a.peers.update(progress(behaviors=0, seconds=0, total_behaviors=0, total_seconds=0))
+    a.peers.update(progress(seconds=0, discovered_at=[]))
     count_a, count_b = count_choices(worker)
     # we'd commit for MIN_COMMITMENT, which is not long
     assert count_a < count_b
@@ -514,7 +517,7 @@ def test_only_learns_what_to_expect_from_the_first_worker_there(db):
     target = new_target(sometimes_broken, db)
     target.code_version = "v1"
     target.peers.update(progress())
-    while not target.rate.total_seconds:
+    while not target.history.seconds:
         target.run_one()
         target.update_prior(prior)
     assert prior.seconds == FirstLookPrior().seconds
@@ -522,19 +525,15 @@ def test_only_learns_what_to_expect_from_the_first_worker_there(db):
 
 def test_learns_which_target_is_best_from_others(db):
     worker, (a, b) = worker_with_targets(db, 2)
-    for target, rate in [(a, 0.01), (b, 1)]:
-        evidence = BehaviorRate()
-        evidence.update(behaviors=rate * 1000, seconds=1000)
+    for target, interval in [(a, 300), (b, 1)]:
         target.peers.update(
             progress(
                 committed_seconds=0,
-                behaviors=evidence.behaviors,
-                seconds=evidence.seconds,
-                total_behaviors=evidence.total_behaviors,
-                total_seconds=evidence.total_seconds,
+                seconds=1000,
+                discovered_at=list(range(0, 1000, interval)),
             )
         )
-    assert count_choices(worker)[1] == 200
+    assert count_choices(worker)[1] > 190
 
 
 def test_worker_hears_from_others(db, tmp_path, monkeypatch):
@@ -583,7 +582,7 @@ def test_b(n):
         a.run_one()
     worker._switch_to_target(b)
     assert not a._saved_progress.committed_seconds
-    assert a._saved_progress.total_seconds > 0
+    assert a._saved_progress.seconds > 0
     assert a._saved_progress.replay_seconds > 0
     b._exit_fixtures()
 
@@ -653,7 +652,7 @@ def test_announces_commitments_which_might_teach_us_much(db):
         return target._saved_progress.sequence, target._saved_progress.committed_seconds
 
     assert choose() == (0, hypofuzz.MIN_COMMITMENT)
-    target.rate.update(behaviors=1, seconds=100)
+    target.history.extend(100, [5])
     assert choose() == (0, hypofuzz.MIN_COMMITMENT)
     # we commit for longer if it takes longer to switch
     worker._switch_cost.update(1000)
@@ -686,7 +685,7 @@ def test_keeps_saving_what_others_should_know(db, monkeypatch):
     target = new_target(sometimes_broken, db)
     now = time.time()
     target.save_progress(committed_seconds=10)
-    target.rate.update(behaviors=1, seconds=5)
+    target.history.extend(5, [5])
     target.refresh()
     assert target._saved_progress.sequence == 0
 
@@ -694,14 +693,14 @@ def test_keeps_saving_what_others_should_know(db, monkeypatch):
     monkeypatch.setattr(hypofuzz, "wall_time", lambda: now + 20)
     target.refresh()
     (saved,) = db.progress.fetch(target.database_key)
-    assert (saved.sequence, saved.committed_seconds, saved.total_seconds) == (1, 0, 5)
+    assert (saved.sequence, saved.committed_seconds, saved.seconds) == (1, 0, 5)
     target.refresh()
     assert target._saved_progress.sequence == 1
     # or if it would expire, though we've learned little since
     monkeypatch.setattr(hypofuzz, "wall_time", lambda: now + PROGRESS_EXPIRY)
     target.refresh()
     (saved,) = db.progress.fetch(target.database_key)
-    assert (saved.sequence, saved.total_seconds) == (2, 5)
+    assert (saved.sequence, saved.seconds) == (2, 5)
 
 
 def test_does_not_put_off_replaying_a_large_corpus_with_new_code(db):
@@ -722,21 +721,15 @@ def test_pools_evidence_in_the_order_it_was_saved(db):
         target = new_target(sometimes_broken, db)
         target.code_version = "v1"
         target.save_progress()
-        target.rate.update(behaviors=10, seconds=100)
-        peers = progress(
-            timestamp=peer_saved_at,
-            behaviors=0,
-            seconds=50,
-            total_behaviors=0,
-            total_seconds=100,
+        target.history.extend(100, [10, 20, 30, 90])
+        target.peers.update(
+            progress(timestamp=peer_saved_at, seconds=100, discovered_at=[])
         )
-        target.peers.update(peers)
-        return target.pooled_rate(FirstLookPrior())
+        (forecast,) = forecasts([target.evidence()])
+        return forecast.p_discovery(60)
 
-    # the more recent evidence counts for more
-    assert pooled(peer_saved_at=now - 100).behaviors > (
-        pooled(peer_saved_at=now + 100).behaviors
-    )
+    # we expect more if we've made discoveries recently
+    assert pooled(peer_saved_at=now - 100) > pooled(peer_saved_at=now + 100)
 
 
 def test_does_not_mark_as_fixed_what_another_worker_is_shrinking(

@@ -337,10 +337,8 @@ class WorkerProgress(FromJSON):
     # how long the worker had decided to fuzz this test for when it saved this, or
     # zero if it had stopped
     committed_seconds: float
-    # the evidence of a bayes.BehaviorRate
-    behaviors: float
+    # a forecast.History
     seconds: float
-    total_behaviors: float
-    total_seconds: float
+    discovered_at: list[float]
     # about how long it would take another worker to replay the corpus
     replay_seconds: float

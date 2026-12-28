@@ -27,8 +27,6 @@ from collections.abc import Sequence
 from random import Random
 from typing import TypeVar
 
-from hypothesis.extra.hypofuzz.database import WorkerProgress
-
 # The longest we commit for, as a multiple of what the switch cost, in case
 # commitment() is wrong about how little there is to gain from switching.
 MAX_COMMITMENT = 200
@@ -54,20 +52,10 @@ class BehaviorRate:
     ) -> None:
         self.prior_behaviors = prior_behaviors
         self.prior_seconds = prior_seconds
-        # recency-weighted evidence, and the same without weights
+        # recency-weighted evidence, and the unweighted time it covers
         self.behaviors = 0.0
         self.seconds = 0.0
-        self.total_behaviors = 0.0
         self.total_seconds = 0.0
-        self._observed = (0.0, 0.0)
-
-    def observe(self, behaviors: float, seconds: float) -> None:
-        """Update from running totals for this source."""
-        last_behaviors, last_seconds = self._observed
-        self.update(
-            behaviors=behaviors - last_behaviors, seconds=seconds - last_seconds
-        )
-        self._observed = (behaviors, seconds)
 
     def update(self, *, behaviors: float, seconds: float) -> None:
         assert behaviors >= 0
@@ -79,23 +67,6 @@ class BehaviorRate:
         new = (self.total_seconds + seconds / 2) / total if total else 1.0
         self.behaviors = self.behaviors * old + behaviors * new
         self.seconds = self.seconds * old + seconds * new
-        self.total_behaviors += behaviors
-        self.total_seconds = total
-
-    def extend(self, later: "BehaviorRate | WorkerProgress") -> None:
-        """Update as if we had then made all of the observations in ``later``."""
-        total = self.total_seconds + later.total_seconds
-        if not total:
-            return
-        # Time t of `later` is now at self.total_seconds + t of the total, so its
-        # weight is a mix of what it had there and one.
-        old = self.total_seconds / total
-        new = later.total_seconds / total
-        self.behaviors = (
-            self.behaviors + later.total_behaviors
-        ) * old + later.behaviors * new
-        self.seconds = (self.seconds + later.total_seconds) * old + later.seconds * new
-        self.total_behaviors += later.total_behaviors
         self.total_seconds = total
 
     def sample(self, random: Random) -> float:

@@ -46,6 +46,7 @@ from hypothesis.extra.hypofuzz.database import (
     test_keys_key,
 )
 from hypothesis.extra.hypofuzz.detection import in_hypofuzz_run
+from hypothesis.extra.hypofuzz.forecast import History
 from hypothesis.extra.hypofuzz.utils import (
     environment,
     lerp,
@@ -226,10 +227,11 @@ class HypofuzzProvider(PrimitiveProvider):
         # These four attributes are not written to reports. They are used for
         # estimator state.
         #
-        # Invariant: elapsed_time_mutated <= elapsed_time and
+        # Invariant: history.seconds <= elapsed_time and
         # status_counts_mutated <= status_counts.
         self.status_counts_mutated = StatusCounts()
-        self.elapsed_time_mutated: float = 0.0
+        # how long we spent on them, and when they discovered new behaviors
+        self.history = History()
         self.since_new_behavior: int = 0
         # how many behaviors were first discovered by inputs from each source,
         # where None is anything which wasn't from the queue.
@@ -934,6 +936,8 @@ class HypofuzzProvider(PrimitiveProvider):
                 self.behaviors_by_origin[
                     self._state.extra_queue_data["origin"]
                 ] += discovered
+                if self._state.extra_queue_data["origin"] is None:
+                    self.history.discovered_at.append(self.history.seconds)
                 source = self._state.extra_queue_data["source"]
                 if source is not None:
                     # we counted the time this took when we first ran it
@@ -955,7 +959,7 @@ class HypofuzzProvider(PrimitiveProvider):
             )
         if self._state.priority is None:
             # this was a "useful" / mutated / not-replayed-from-a-queue input.
-            self.elapsed_time_mutated += elapsed_time
+            self.history.seconds += elapsed_time
             self.status_counts_mutated[status] += 1
             # we only count new behaviors when executing for stability, in which
             # case priority would be QueuePriority.STABILITY. This means that
@@ -979,7 +983,7 @@ class HypofuzzProvider(PrimitiveProvider):
                 assert behaviors <= set(self.corpus.behavior_counts)
                 self.corpus.behavior_counts.update(behaviors)
 
-            assert self.elapsed_time_mutated <= self.elapsed_time
+            assert self.history.seconds <= self.elapsed_time
             assert self.status_counts_mutated <= self.status_counts
 
         if new_behavior or new_fingerprint:

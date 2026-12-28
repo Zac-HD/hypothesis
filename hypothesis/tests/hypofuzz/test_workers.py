@@ -29,12 +29,13 @@ from hypothesis.database import (
     MultiplexedDatabase,
 )
 from hypothesis.extra.hypofuzz import hypofuzz
-from hypothesis.extra.hypofuzz.bayes import BehaviorRate, FirstLookPrior
+from hypothesis.extra.hypofuzz.bayes import FirstLookPrior
 from hypothesis.extra.hypofuzz.database import (
     FailureState,
     HypofuzzDatabase,
     test_keys_key,
 )
+from hypothesis.extra.hypofuzz.forecast import History
 from hypothesis.extra.hypofuzz.hypofuzz import (
     FuzzTarget,
     FuzzWorker,
@@ -146,7 +147,7 @@ def test_worker_saves_its_progress_when_terminated(tmp_path):
     def progress():
         return [p for key in db.fetch(test_keys_key) for p in db.progress.fetch(key)]
 
-    wait_for(lambda: any(p.total_seconds for p in progress()), interval=0.01)
+    wait_for(lambda: any(p.seconds for p in progress()), interval=0.01)
     process.terminate()
     process.join(WAIT)
     assert process.exitcode == 1
@@ -327,10 +328,13 @@ def worker_with_targets(n):
     return worker, list(worker.targets.values())
 
 
+def set_history(target, *, seconds, discovered_at=()):
+    target.provider.history = History(seconds, list(discovered_at))
+
+
 def prefer(target):
     # such good evidence that we'd choose this target over any other
-    target.rate = BehaviorRate()
-    target.rate.update(behaviors=1e9, seconds=1)
+    set_history(target, seconds=1, discovered_at=[i / 10_000 for i in range(10_000)])
 
 
 def test_worker_commits_to_its_target():
@@ -342,7 +346,7 @@ def test_worker_commits_to_its_target():
 
     # b now looks far better, but we only just switched to a
     prefer(b)
-    a.rate = BehaviorRate()
+    set_history(a, seconds=100)
     assert worker._choose_target() is a
     # ...until we've fuzzed it for long enough
     worker._choose_target_at = -math.inf
@@ -361,7 +365,7 @@ def committed_for(*, switch_cost, age):
     worker, targets = worker_with_targets(2)
     worker._switch_cost.update(switch_cost)
     for target in targets:
-        target.rate.update(behaviors=0, seconds=age)
+        set_history(target, seconds=age)
     worker._choose_target()
     return worker._choose_target_at - time.perf_counter()
 
@@ -405,8 +409,8 @@ def test_commitment_follows_the_age_of_the_target_we_are_on():
     worker, (a, b) = worker_with_targets(2)
     worker._switch_to_target(a)
     worker._switch_cost.seconds = 1.0
-    a.rate.update(behaviors=0, seconds=400)
-    b.rate.update(behaviors=0, seconds=4)
+    set_history(a, seconds=400)
+    set_history(b, seconds=4)
     worker._choose_target_at = -math.inf
     worker._choose_target()
     assert worker._choose_target_at - time.perf_counter() == pytest.approx(20, abs=0.1)
@@ -420,9 +424,8 @@ def choices_between_equal_targets(*, switch_cost):
     for _ in range(200):
         worker._choose_target_at = -math.inf
         # identical evidence for each, so only the cost of switching differs
-        a.rate, b.rate = BehaviorRate(), BehaviorRate()
-        for rate in (a.rate, b.rate):
-            rate.update(behaviors=1000, seconds=1000)
+        for target in (a, b):
+            set_history(target, seconds=1000, discovered_at=range(1000))
         chosen.append(worker._choose_target())
     return chosen.count(a)
 
@@ -436,16 +439,15 @@ def test_worker_switches_freely_when_it_costs_nothing():
     assert 60 < choices_between_equal_targets(switch_cost=0.0) < 140
 
 
-def test_target_rate_follows_what_fuzzing_finds():
+def test_target_history_follows_what_fuzzing_finds():
     _, (target,) = worker_with_targets(1)
     target._enter_fixtures()
     for _ in range(50):
         target.run_one()
     prior = FirstLookPrior()
     target.update_prior(prior)
-    seconds = target.rate.total_seconds
-    assert seconds == target.provider.elapsed_time_mutated > 0
-    assert target.pooled_rate(prior).total_seconds == seconds
+    seconds = target.history.seconds
+    assert seconds == target.evidence().seconds > 0
     # we learn what to expect of other targets, but only from our first look
     assert prior.seconds == FirstLookPrior().seconds + seconds
     seconds = prior.seconds
@@ -460,8 +462,7 @@ def test_worker_tries_new_targets_before_exhausting_the_first():
     worker._switch_to_target(a)
     # a found a lot at first, and is still finding some
     worker._prior.update(behaviors=50, seconds=0.25)
-    a.rate.update(behaviors=50, seconds=0.25)
-    a.rate.update(behaviors=5, seconds=1)
+    set_history(a, seconds=1.25, discovered_at=[0.01, 0.1, 0.2, 0.5, 0.8, 1.1])
     chosen = []
     for _ in range(100):
         worker._choose_target_at = -math.inf
