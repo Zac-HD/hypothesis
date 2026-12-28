@@ -448,6 +448,8 @@ def test_estimates_time_to_discovery(dash):
     add(5, 30, worker="b")
     assert test.evidence.seconds == known + 5
     assert add(1e6, 59) is None
+    assert add(1e6 + 1, 900) is not None
+    assert add(1e6 + 2, 1000) is None
 
 
 @pytest.mark.parametrize(

@@ -19,8 +19,10 @@ import pytest
 
 from hypothesis import event, given, note, strategies as st, target
 from hypothesis.database import InMemoryExampleDatabase
+from hypothesis.extra.hypofuzz import corpus as corpus_module
 from hypothesis.extra.hypofuzz.corpus import (
     Branch,
+    Choices,
     Corpus,
     Fingerprint,
     NodesT,
@@ -166,6 +168,43 @@ def test_corpus_covering_nodes(args):
             fingerprints[fingerprint] = nodes
 
     assert fingerprints == corpus.fingerprints
+
+
+@given(
+    st.lists(st.tuples(observations(statuses=st.just(Status.VALID)), behaviors())),
+    st.integers(1, 5),
+)
+def test_keeps_only_the_smallest_inputs_once_there_are_many(args, limit):
+    db = HypofuzzDatabase(InMemoryExampleDatabase())
+    corpus = Corpus(database=db, database_key=b"")
+    smallest = {}
+    fingerprints = set()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(corpus_module, "MAX_FINGERPRINTS", limit)
+        for observation, behaviors in args:
+            would_change = corpus.would_change_coverage(
+                behaviors, observation=observation
+            )
+            before = dict(corpus.fingerprints)
+            corpus.consider_coverage(
+                behaviors, observation=observation, save_observation=True
+            )
+            corpus._check_invariants()
+            size = sort_key(observation.metadata.choice_nodes)
+            for behavior in behaviors:
+                smallest[behavior] = min(size, smallest.get(behavior, size))
+            fingerprints.add(behaviors)
+            assert corpus.count_fingerprints == min(len(fingerprints), limit)
+            if not would_change:
+                assert corpus.fingerprints == before
+            for behavior, best in smallest.items():
+                assert best == min(
+                    sort_key(corpus.fingerprints[f])
+                    for f in corpus.fingerprints_with[behavior]
+                )
+            if len(fingerprints) >= limit:
+                assert len(corpus.fingerprints) <= len(smallest)
+    assert set(map(Choices, db.corpus.fetch(b""))) == corpus.corpus
 
 
 @pytest.mark.skipif(
@@ -428,3 +467,26 @@ def test_keeps_the_best_score_for_tests_with_many_combinations_of_behaviors():
             assert provider.corpus.targets["target", None].score == max(seen)
     provider.corpus._check_invariants()
     assert provider.count_reexecuted < len(provider.corpus.fingerprints)
+
+
+def test_deletes_redundant_inputs_from_other_workers(monkeypatch):
+    monkeypatch.setattr(corpus_module, "MAX_FINGERPRINTS", 20)
+
+    @given(st.integers(0, 63))
+    def test(x):
+        for i in range(6):
+            if x & (1 << i):
+                event(str(i))
+
+    db = InMemoryExampleDatabase()
+    corpus = _fuzz_for(test, db, 500)
+    assert corpus.count_fingerprints == 20
+    smallest = {Choices((x,)) for x in [0, 1, 2, 4, 8, 16, 32]}
+    assert corpus.corpus == smallest
+
+    # as if from a worker which was killed before it had found that many
+    corpus_db = HypofuzzDatabase(db).corpus
+    for x in range(64):
+        corpus_db.save(corpus.database_key, (x,))
+    _fuzz_for(test, db, 200)
+    assert set(map(Choices, corpus_db.fetch(corpus.database_key))) == smallest

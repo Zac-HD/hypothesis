@@ -18,6 +18,7 @@ from typing import Any, Literal
 from hypothesis import settings
 from hypothesis.database import ListenerEventT
 from hypothesis.extra.hypofuzz.collection import CollectionResult, collect_tests
+from hypothesis.extra.hypofuzz.corpus import MAX_FINGERPRINTS
 from hypothesis.extra.hypofuzz.dashboard.models import (
     AddFailuresEvent,
     AddObservationsEvent,
@@ -100,7 +101,11 @@ def seconds_to_discovery(test: Test) -> float | None:
     We don't show this for behaviors, because most tests run out of those so quickly
     that there is little to learn from, and we would expect too many.
     """
-    if not test.evidence.seconds:
+    if not test.evidence.seconds or any(
+        # we stop counting there, so we can't tell
+        report.fingerprints >= MAX_FINGERPRINTS
+        for report in test.linear_reports
+    ):
         return None
     pooled = pool(t.evidence for t in TESTS.values() if t.evidence.seconds)
     seconds = forecast(test.evidence, pooled).quantile(0.5)

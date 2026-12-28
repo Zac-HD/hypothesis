@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Set
 from dataclasses import dataclass
 from random import Random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hypothesis.extra.hypofuzz.database import (
     ChoicesT,
@@ -92,6 +92,11 @@ class Choices:
         return self.choices[i]
 
 
+# Different combinations of behaviors are useful to mutate, but some tests have so
+# many that we'd rarely get around to most of them. Once we've found this many, we
+# only keep the smallest input for each behavior.
+MAX_FINGERPRINTS = 1000
+
 # After this many attempts at improving a target without success, we spend half as
 # much of our time on it.
 TARGET_PATIENCE = 500
@@ -138,12 +143,18 @@ class Corpus:
         self._db = database
 
         self.corpus: set[Choices] = set()
-        # For each fingerprint, what's the minimal covering choice sequence?
+        # For each fingerprint, what's the minimal covering choice sequence? After
+        # we've found MAX_FINGERPRINTS, this is only those in smallest_with.
         self.fingerprints: dict[Fingerprint, NodesT] = {}
         # the spans of each entry in fingerprints, which mutant() edits along
         self.spans: dict[Fingerprint, Spans] = {}
         # and which of them have each behavior, which is how mutant() chooses one
         self.fingerprints_with: dict[Behavior, list[Fingerprint]] = defaultdict(list)
+        # How many fingerprints we've found, which we stop counting at the limit.
+        self.count_fingerprints = 0
+        # Once we've reached it, the size and fingerprint of the smallest input for
+        # each behavior.
+        self.smallest_with: dict[Behavior, tuple[Any, Fingerprint]] | None = None
         # For each target() label, the input with the best score overall (None), and
         # among those with each behavior, so that we aren't stuck if the best so far
         # is a dead end. Fingerprints don't do this, because they only include the
@@ -174,6 +185,9 @@ class Corpus:
             behavior: [f for f in self.fingerprints if behavior in f]
             for behavior in self.behavior_counts
         }
+        if self.smallest_with is not None:
+            assert self.smallest_with.keys() == self.behavior_counts.keys()
+            assert {f for _, f in self.smallest_with.values()} == set(self.fingerprints)
 
         # under 100% stability, we expect these lengths to be equal. However, we
         # might execute choices A once with fingerprint F1 and again with a
@@ -247,6 +261,9 @@ class Corpus:
         assert self._count_uses[choices] == 0
         del self._count_uses[choices]
         self.corpus.remove(choices)
+        self._delete_choices(choices)
+
+    def _delete_choices(self, choices: Choices) -> None:
         self._db.corpus.delete(self.database_key, choices)
         for observation in list(
             self._db.corpus_observations.fetch_all(self.database_key, choices)
@@ -402,11 +419,44 @@ class Corpus:
 
         assert observation.metadata.choice_nodes is not None
 
+        size = sort_key(observation.metadata.choice_nodes)
+        if self.smallest_with is not None:
+            return bool(self._smallest_for(fingerprint, size))
         # we don't need to check for new behaviors, since a new behavior implies
         # a new fingerprint.
-        return fingerprint not in self.fingerprints or sort_key(
-            observation.metadata.choice_nodes
-        ) < sort_key(self.fingerprints[fingerprint])
+        return fingerprint not in self.fingerprints or size < sort_key(
+            self.fingerprints[fingerprint]
+        )
+
+    def _smallest_for(self, fingerprint: Fingerprint, size: Any) -> list[Behavior]:
+        """The behaviors for which this would be our smallest input."""
+        assert self.smallest_with is not None
+        return [
+            behavior
+            for behavior in fingerprint
+            if (smallest := self.smallest_with.get(behavior)) is None
+            or size < smallest[0]
+        ]
+
+    def _keep_only_smallest(self) -> None:
+        self.smallest_with = {}
+        for fingerprint, nodes in self.fingerprints.items():
+            size = sort_key(nodes)
+            for behavior in self._smallest_for(fingerprint, size):
+                self.smallest_with[behavior] = (size, fingerprint)
+        self._discard_fingerprints(set(self.fingerprints))
+
+    def _discard_fingerprints(self, candidates: Set[Fingerprint]) -> None:
+        """Discard those which aren't the smallest for any behavior."""
+        assert self.smallest_with is not None
+        redundant = candidates - {f for _, f in self.smallest_with.values()}
+        for behavior in set().union(*redundant):
+            self.fingerprints_with[behavior] = [
+                f for f in self.fingerprints_with[behavior] if f not in redundant
+            ]
+        for fingerprint in redundant:
+            del self.spans[fingerprint]
+            self._discard_choices(self.fingerprints.pop(fingerprint))
 
     def would_change_failure(self, observation: TestCaseObservation) -> bool:
         if observation.metadata.data_status is not Status.INTERESTING:
@@ -436,20 +486,34 @@ class Corpus:
 
         assert observation.metadata.choice_nodes is not None
 
+        changed = self.would_change_coverage(behaviors, observation=observation)
         self.behavior_counts.update(behaviors)
-        if behaviors not in self.fingerprints:
-            self._add_fingerprint(
-                behaviors, observation, save_observation=save_observation
-            )
+        if not changed:
+            return
 
-        if sort_key(observation.metadata.choice_nodes) < sort_key(
-            self.fingerprints[behaviors]
-        ):
-            existing = self.fingerprints[behaviors]
-            self._add_fingerprint(
-                behaviors, observation, save_observation=save_observation
-            )
+        existing = self.fingerprints.get(behaviors)
+        self._add_fingerprint(behaviors, observation, save_observation=save_observation)
+        if existing is not None:
             self._discard_choices(existing)
+
+        if self.smallest_with is not None:
+            size = sort_key(observation.metadata.choice_nodes)
+            replaced = set()
+            for behavior in self._smallest_for(behaviors, size):
+                if behavior in self.smallest_with:
+                    replaced.add(self.smallest_with[behavior][1])
+                self.smallest_with[behavior] = (size, behaviors)
+            self._discard_fingerprints(replaced)
+        elif existing is None:
+            self.count_fingerprints += 1
+            if self.count_fingerprints >= MAX_FINGERPRINTS:
+                self._keep_only_smallest()
+
+    def discard_redundant(self, choices: ChoicesT) -> None:
+        """Delete an input which another worker saved, if we only keep the smallest
+        for each behavior and this isn't one of them."""
+        if self.smallest_with is not None and Choices(choices) not in self.corpus:
+            self._delete_choices(Choices(choices))
 
     def consider_failure(
         self,

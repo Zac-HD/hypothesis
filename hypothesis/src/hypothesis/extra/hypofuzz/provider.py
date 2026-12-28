@@ -499,7 +499,7 @@ class HypofuzzProvider(PrimitiveProvider):
             worker_uuid=process_uuid(),
             status_counts=StatusCounts(self.status_counts),
             behaviors=len(self.corpus.behavior_counts),
-            fingerprints=len(self.corpus.fingerprints),
+            fingerprints=self.corpus.count_fingerprints,
             since_new_behavior=(
                 None
                 if (self.ninputs == 0 or self.corpus.interesting_examples)
@@ -839,7 +839,7 @@ class HypofuzzProvider(PrimitiveProvider):
                 )
 
         behaviors_before = len(self.corpus.behavior_counts)
-        fingerprints_before = len(self.corpus.fingerprints)
+        fingerprints_before = self.corpus.count_fingerprints
         new_behavior = False
         new_fingerprint = False
         coverage_observation = observation
@@ -929,7 +929,7 @@ class HypofuzzProvider(PrimitiveProvider):
             )
             discovered = len(self.corpus.behavior_counts) - behaviors_before
             new_behavior = discovered > 0
-            new_fingerprint = fingerprints_before != len(self.corpus.fingerprints)
+            new_fingerprint = fingerprints_before != self.corpus.count_fingerprints
             if new_behavior:
                 # we always re-execute for these, so the queue knows where they're from
                 assert self._state.extra_queue_data is not None
@@ -985,6 +985,15 @@ class HypofuzzProvider(PrimitiveProvider):
 
             assert self.history.seconds <= self.elapsed_time
             assert self.status_counts_mutated <= self.status_counts
+
+        if (
+            self._state.priority
+            in (QueuePriority.COVERING_REPLAY, QueuePriority.COVERING)
+            and status is Status.VALID
+            and not queue_for_stability
+        ):
+            # choices from the queue never have holes in them
+            self.corpus.discard_redundant(cast(ChoicesT, self._state.choices))
 
         if new_behavior or new_fingerprint:
             self._save_report(self._report)
