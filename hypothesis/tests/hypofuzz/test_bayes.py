@@ -18,6 +18,8 @@ from hypothesis.extra.hypofuzz.bayes import (
     BehaviorRate,
     Ewma,
     FirstLookPrior,
+    Option,
+    choose_option,
     commitment,
     crowding,
     thompson_sample,
@@ -195,3 +197,47 @@ def test_crowding_spreads_workers_between_new_options_only():
     assert crowding(workers=3, age=5, horizon=10) < crowding(
         workers=1, age=5, horizon=10
     )
+
+
+def rate_of(*, behaviors, seconds):
+    rate = BehaviorRate()
+    rate.update(behaviors=behaviors, seconds=seconds)
+    return rate
+
+
+def test_choose_option_only_charges_for_a_switch_if_we_could_stay():
+    # with so much evidence that every draw from the posterior is close to its mean
+    slower = Option(rate_of(behaviors=1e6, seconds=1e6))
+    faster = Option(rate_of(behaviors=1.1e6, seconds=1e6))
+
+    def choose(*, current, switch_cost):
+        return choose_option(
+            [slower, faster],
+            current=current,
+            switch_cost=switch_cost,
+            min_commitment=1,
+            random=Random(0),
+        )
+
+    # we'd commit for sqrt(1e4 * 1e6) seconds, so switching costs a tenth of that
+    assert choose(current=0, switch_cost=1e4) == (0, pytest.approx(1e5))
+    assert choose(current=None, switch_cost=1e4) == (1, pytest.approx(1e5))
+    assert choose(current=0, switch_cost=0) == (1, 1)
+
+
+def test_choose_option_weighs_replay_and_other_workers():
+    new, known = BehaviorRate(), rate_of(behaviors=1e4, seconds=1e4)
+
+    def choices(*options):
+        random = Random(0)
+        return [
+            choose_option(
+                options, current=None, switch_cost=1, min_commitment=1, random=random
+            )[0]
+            for _ in range(200)
+        ]
+
+    assert sum(choices(Option(known, replay_cost=1e3), Option(known))) == 200
+    # replaying what others found with older code is worth it, at any price
+    assert 60 < sum(choices(Option(new, replay_cost=1e3), Option(new))) < 140
+    assert sum(choices(Option(new, workers=5), Option(new))) > 140

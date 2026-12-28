@@ -24,6 +24,7 @@ only switch if the gain would pay for it.
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from random import Random
 from typing import TypeVar
 
@@ -174,6 +175,76 @@ def crowding(*, workers: int, age: float, horizon: float) -> float:
     options, but lets them share an old one, which they'd barely change.
     """
     return age / (age + workers * horizon)
+
+
+@dataclass(slots=True, frozen=True)
+class Option:
+    """What we know about one of the things which we could choose to do next."""
+
+    # our posterior, given the evidence from every worker
+    rate: BehaviorRate
+    # how many seconds it would take to replay what others have found
+    replay_cost: float = 0.0
+    # how many other workers are using it
+    workers: int = 0
+
+
+def choose_option(
+    options: Sequence[Option],
+    *,
+    current: int | None,
+    switch_cost: float,
+    min_commitment: float,
+    random: Random,
+) -> tuple[int, float]:
+    """Choose the option which we expect to discover the most behaviors, if we
+    use it for long enough to make switching to it worthwhile.
+
+    ``current`` is the index of the option we're using now, if we still could.
+    Returns the index of our choice, and how many seconds to commit to it for.
+    """
+    if current is not None:
+        age = options[current].rate.total_seconds
+    else:
+        age = sum(option.rate.total_seconds for option in options) / len(options)
+
+    samples = []
+    costs = []
+    horizons = []
+    for i, option in enumerate(options):
+        rate = option.rate
+        replay_cost = option.replay_cost
+        horizon_cost = switch_cost + replay_cost
+        # We commit for at least long enough to get something done after the
+        # switch, which is longer than commitment() says while a campaign is
+        # young - and then we rarely switch, having spent so little time on
+        # what we're doing that it's too soon to give up on it.
+        horizon = max(
+            commitment(switch_cost=horizon_cost, age=age),
+            horizon_cost + min_commitment,
+        )
+        horizons.append(horizon)
+        if not rate.total_seconds:
+            # Nobody has fuzzed this version of the code, so replaying the corpus
+            # is how we'd find out what has changed. It's worth the time.
+            replay_cost = 0
+        # If we have to switch to something, then what that costs is no
+        # reason to prefer one option to another.
+        costs.append(
+            replay_cost + (switch_cost if current is not None and i != current else 0)
+        )
+        samples.append(
+            rate.sample(random)
+            * crowding(
+                workers=option.workers,
+                age=rate.prior_seconds + rate.total_seconds,
+                horizon=horizon,
+            )
+        )
+    chosen = thompson_sample(
+        range(len(options)), samples, costs=costs, horizons=horizons
+    )
+    return chosen, horizons[chosen]
 
 
 class Ewma:

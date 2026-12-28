@@ -56,9 +56,8 @@ from hypothesis.extra.hypofuzz.bayes import (
     BehaviorRate,
     Ewma,
     FirstLookPrior,
-    commitment,
-    crowding,
-    thompson_sample,
+    Option,
+    choose_option,
 )
 from hypothesis.extra.hypofuzz.collection import collect_tests
 from hypothesis.extra.hypofuzz.database import (
@@ -813,47 +812,21 @@ class FuzzWorker:
             target.update_prior(self._prior)
         rates = [target.pooled_rate(self._prior) for target in targets]
 
-        switch_cost = self._switch_cost.seconds
-        if current in targets:
-            age = rates[targets.index(current)].total_seconds
-        else:
-            age = sum(rate.total_seconds for rate in rates) / len(rates)
-
-        samples = []
-        costs = []
-        horizons = []
-        for target, rate in zip(targets, rates, strict=True):
-            replay_cost = target.replay_cost
-            horizon_cost = switch_cost + replay_cost
-            # We commit for at least long enough to get something done after the
-            # switch, which is longer than commitment() says while a campaign is
-            # young - and then we rarely switch, having spent so little time on
-            # what we're doing that it's too soon to give up on it.
-            horizon = max(
-                commitment(switch_cost=horizon_cost, age=age),
-                horizon_cost + MIN_COMMITMENT,
-            )
-            horizons.append(horizon)
-            if not rate.total_seconds:
-                # Nobody has fuzzed this version of the code, so replaying the corpus
-                # is how we'd find out what has changed. It's worth the time.
-                replay_cost = 0
-            # If we have to switch to something, then what that costs is no
-            # reason to prefer one target to another.
-            costs.append(
-                replay_cost
-                + (switch_cost if current in targets and target is not current else 0)
-            )
-            samples.append(
-                rate.sample(self.random)
-                * crowding(
+        index, horizon = choose_option(
+            [
+                Option(
+                    rate=rate,
+                    replay_cost=target.replay_cost,
                     workers=target.peers.count_active,
-                    age=rate.prior_seconds + rate.total_seconds,
-                    horizon=horizon,
                 )
-            )
-        chosen = thompson_sample(targets, samples, costs=costs, horizons=horizons)
-        horizon = horizons[targets.index(chosen)]
+                for target, rate in zip(targets, rates, strict=True)
+            ],
+            current=targets.index(current) if current in targets else None,
+            switch_cost=self._switch_cost.seconds,
+            min_commitment=MIN_COMMITMENT,
+            random=self.random,
+        )
+        chosen = targets[index]
         self._choose_target_at = perf_counter() + horizon
         if horizon > chosen.rate.total_seconds:
             # We'll spend longer on this than we have so far, so tell the other
