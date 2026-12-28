@@ -122,6 +122,8 @@ class AddReportsEvent(DashboardEvent):
     reports: list[DashboardReport]
     # changes with rolling observations, but the overview page doesn't get those
     stability: float | None
+    # see state.seconds_to_discovery
+    seconds_to_discovery: float | None
 
 
 @dataclass

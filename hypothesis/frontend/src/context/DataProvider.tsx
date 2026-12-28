@@ -65,6 +65,7 @@ type TestsAction =
       worker_uuid: string
       reports: Report[]
       stability: number | null
+      seconds_to_discovery: number | null
     }
   | {
       type: DashboardEventType.ADD_FAILURES
@@ -167,12 +168,13 @@ function testsReducer(
     }
 
     case DashboardEventType.ADD_REPORTS: {
-      const { nodeid, worker_uuid, reports, stability } = action
+      const { nodeid, worker_uuid, reports, stability, seconds_to_discovery } = action
       const test = getOrCreateTest(nodeid)
       for (const report of reports) {
         test.add_report(worker_uuid, report)
       }
       test.stability = stability
+      test.seconds_to_discovery = seconds_to_discovery
       return newState
     }
 
@@ -326,6 +328,7 @@ export function DataProvider({ children }: DataProviderProps) {
                     Report.fromJson(worker_uuid, report),
                   ),
                   stability: testData.stability,
+                  seconds_to_discovery: testData.seconds_to_discovery ?? null,
                 })
               }
 
@@ -443,6 +446,7 @@ export function DataProvider({ children }: DataProviderProps) {
                 Report.fromJson(data.worker_uuid, report),
               ),
               stability: data.stability,
+              seconds_to_discovery: data.seconds_to_discovery,
             })
             break
           }

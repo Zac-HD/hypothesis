@@ -38,6 +38,7 @@ from hypothesis.extra.hypofuzz.database import (
     FatalFailure,
     HypofuzzDatabase,
     ObservationStatus,
+    Phase,
     Stability,
 )
 from hypothesis.extra.hypofuzz.database.database import DatabaseEvent, DatabaseEventKey
@@ -163,6 +164,7 @@ def test_tracks_reports_observations_and_failures(dash):
     event = state.dashboard_event(save(DatabaseEventKey.REPORT, report))
     assert isinstance(event, models.AddReportsEvent)
     assert event.stability == 0
+    assert event.seconds_to_discovery == state.seconds_to_discovery(test)
     assert len(test.linear_reports) == 1
     test.rolling_observations = []
 
@@ -271,10 +273,10 @@ def test_test_webclientsends_only_events_for_its_test():
             models.SetStatusEvent(count_tests=1, count_tests_loaded=1)
         )
         await client.on_event(models.TestLoadFinishedEvent(["other"]))
-        await client.on_event(models.AddReportsEvent("other", "worker", [], None))
+        await client.on_event(models.AddReportsEvent("other", "worker", [], None, None))
         assert recorder.sent == []
         await client.on_event(models.TestLoadFinishedEvent(["test"]))
-        await client.on_event(models.AddReportsEvent("test", "worker", [], None))
+        await client.on_event(models.AddReportsEvent("test", "worker", [], None, None))
 
     trio.run(main)
     assert recorder.types == [
@@ -415,6 +417,37 @@ def test_serves_api_and_websockets(dash):
         wait_for(lambda: not websockets, interval=0.01)
 
     serve(dash, client=client)
+
+
+def test_estimates_time_to_discovery(dash):
+    dash.load()
+    test = state.TESTS[dash.nodeid]
+    # we have to fuzz a test before we can say anything about it
+    assert state.seconds_to_discovery(test) is None
+
+    def add(seconds, fingerprints, worker="a"):
+        test.add_report(
+            dataclasses.replace(
+                REPORT,
+                nodeid=dash.nodeid,
+                worker_uuid=worker,
+                elapsed_time=float(seconds),
+                timestamp=float(seconds),
+                fingerprints=fingerprints,
+                phase=Phase.GENERATE,
+            )
+        )
+        return state.seconds_to_discovery(test)
+
+    for i in range(1, 60):
+        soon = add(i, i)
+    assert 0 < soon < 10
+    assert test.evidence is test.evidence
+    # another worker replaying the same inputs hasn't discovered anything
+    known = test.evidence.seconds
+    add(5, 30, worker="b")
+    assert test.evidence.seconds == known + 5
+    assert add(1e6, 59) is None
 
 
 @pytest.mark.parametrize(

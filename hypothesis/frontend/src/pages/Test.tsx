@@ -6,6 +6,7 @@ import {
   faCodeBranch,
   faFingerprint,
   faHashtag,
+  faHourglassHalf,
   faLocationPinLock,
   faSeedling,
   faTachometerAlt,
@@ -137,6 +138,7 @@ export function TestPage() {
         existing.fatal_failure,
         existing.reports_by_worker,
         existing.stability,
+        existing.seconds_to_discovery,
       )
     : null
 
@@ -230,6 +232,18 @@ export function TestPage() {
         <Tooltip
           content={
             <div className="table__header__icon">
+              <FontAwesomeIcon icon={faHourglassHalf} />
+            </div>
+          }
+          tooltip="Fuzzing time until an even chance of a new fingerprint"
+        />
+      ),
+    },
+    {
+      content: (
+        <Tooltip
+          content={
+            <div className="table__header__icon">
               <FontAwesomeIcon icon={faLocationPinLock} />
             </div>
           }
@@ -285,6 +299,9 @@ export function TestPage() {
               </div>,
               <div style={{ fontVariantNumeric: "tabular-nums" }}>
                 {item.timeSpent}
+              </div>,
+              <div style={{ fontVariantNumeric: "tabular-nums" }}>
+                {item.timeToDiscovery}
               </div>,
               <div style={{ fontVariantNumeric: "tabular-nums" }}>
                 {item.stability}

@@ -62,6 +62,9 @@ export class Test extends Dataclass<Test> {
     public fatal_failure: FatalFailure | null,
     public reports_by_worker: Map<string, Report[]>,
     public stability: number | null,
+    // how much longer until an even chance of a new fingerprint. null if we don't
+    // know, or never expect one.
+    public seconds_to_discovery: number | null = null,
   ) {
     super()
     this.linear_reports = []
@@ -108,6 +111,7 @@ export class Test extends Dataclass<Test> {
         ]),
       ),
       data.stability,
+      data.seconds_to_discovery ?? null,
     )
   }
 

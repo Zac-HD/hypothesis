@@ -142,12 +142,14 @@ class OverviewWebsocket(HypofuzzWebsocket):
         for test in tests.copy().values():
             # limit for performance
             reports_by_worker = _sample_reports(test.reports_by_worker, soft_limit=1000)
+            seconds_to_discovery = state.seconds_to_discovery(test)
             for worker_uuid, reports in reports_by_worker.items():
                 report_event = AddReportsEvent(
                     nodeid=test.nodeid,
                     worker_uuid=worker_uuid,
                     reports=[dashboard_report(report) for report in reports],
                     stability=test.stability,
+                    seconds_to_discovery=seconds_to_discovery,
                 )
                 await self.send_event(report_event)
 
@@ -189,12 +191,14 @@ class TestWebsocket(HypofuzzWebsocket):
         # then its reports. Note we still downsample reports_by_worker, but with
         # a higher limit than the overview page.
         reports_by_worker = _sample_reports(test.reports_by_worker, soft_limit=5_000)
+        seconds_to_discovery = state.seconds_to_discovery(test)
         for worker_uuid, reports in reports_by_worker.items():
             report_event = AddReportsEvent(
                 nodeid=test.nodeid,
                 worker_uuid=worker_uuid,
                 reports=[dashboard_report(report) for report in reports],
                 stability=test.stability,
+                seconds_to_discovery=seconds_to_discovery,
             )
             await self.send_event(report_event)
 

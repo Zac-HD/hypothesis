@@ -11,6 +11,7 @@ export interface TestStats {
   executions: string
   inputsSinceBranch: string
   timeSpent: string
+  timeToDiscovery: string
   stability: ReactNode
 }
 
@@ -26,6 +27,21 @@ export function formatTime(t: number): string {
   //
   // only pad minutes to two digits if hours are present
   return `${hours > 0 ? `${hours}:${minutes.toString().padStart(2, "0")}` : minutes}:${seconds.toString().padStart(2, "0")}`
+}
+
+// for estimates, which aren't precise enough for formatTime
+export function formatRoughTime(seconds: number): string {
+  for (const [unit, size] of [
+    ["d", 24 * 60 * 60],
+    ["h", 60 * 60],
+    ["m", 60],
+    ["s", 1],
+  ] as const) {
+    if (seconds >= size) {
+      return `${Math.floor(seconds / size)}${unit}`
+    }
+  }
+  return "<1s"
 }
 
 export function inputsPerSecond(test: Test): number | null {
@@ -77,6 +93,7 @@ export function getTestStats(test: Test): TestStats {
       executions: "—",
       inputsSinceBranch: "—",
       timeSpent: "—",
+      timeToDiscovery: "—",
       stability: "—",
     }
   }
@@ -91,6 +108,10 @@ export function getTestStats(test: Test): TestStats {
       ? formatNumber(test.since_new_behavior)
       : "—",
     timeSpent: formatTime(test.elapsed_time(null)),
+    timeToDiscovery:
+      test.seconds_to_discovery === null
+        ? "—"
+        : formatRoughTime(test.seconds_to_discovery),
     stability:
       test.stability === null ? (
         "—"

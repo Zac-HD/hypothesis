@@ -25,6 +25,7 @@ from hypothesis.extra.hypofuzz.database import (
     StatusCounts,
     convert_db_key,
 )
+from hypothesis.extra.hypofuzz.forecast import Evidence, History
 from hypothesis.extra.hypofuzz.utils import fast_bisect_right, k_way_merge
 from hypothesis.internal.cache import LRUCache
 
@@ -58,6 +59,7 @@ class Test:
         self._elapsed_time_cumsum: LRUCache[float, tuple[int, list[float]]] = LRUCache(
             16
         )
+        self._evidence: tuple[tuple[int, float], Evidence] | None = None
 
         reports_by_worker = self.reports_by_worker
         self.reports_by_worker = {}
@@ -278,6 +280,23 @@ class Test:
             return 1.0
 
         return count_stable / total
+
+    @property
+    def evidence(self) -> Evidence:
+        """What the discoveries of fingerprints so far say about future ones."""
+        clock = self.linear_elapsed_time()
+        history = History(clock[-1] if clock else 0.0)
+        key = (len(clock), history.seconds)
+        if self._evidence is None or self._evidence[0] != key:
+            # Workers replay each other's discoveries, and their own when they
+            # restart, so only a new maximum is a discovery.
+            most = 0
+            for report, seconds in zip(self.linear_reports, clock, strict=True):
+                if report.fingerprints > most:
+                    most = report.fingerprints
+                    history.discovered_at.append(seconds)
+            self._evidence = (key, Evidence(history))
+        return self._evidence[1]
 
     @property
     def behaviors(self) -> int:

@@ -84,6 +84,7 @@ async def api_backing_state_tests(request: Request) -> Response:
                 for worker_uuid, reports in test.reports_by_worker.items()
             },
             "stability": test.stability,
+            "seconds_to_discovery": state.seconds_to_discovery(test),
         }
         for nodeid, test in state.TESTS.items()
     }

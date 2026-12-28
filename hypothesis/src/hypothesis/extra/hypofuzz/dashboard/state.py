@@ -10,6 +10,7 @@
 
 """The state behind the dashboard, kept up to date from database events."""
 
+import math
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any, Literal
@@ -45,6 +46,7 @@ from hypothesis.extra.hypofuzz.database import (
     ObservationStatus,
     Report,
 )
+from hypothesis.extra.hypofuzz.forecast import forecast, pool
 from hypothesis.extra.hypofuzz.hypofuzz import FuzzTarget
 
 # these two test dicts always contain the same values, just with different access
@@ -91,6 +93,20 @@ def _add_patch(
     )
 
 
+def seconds_to_discovery(test: Test) -> float | None:
+    """How much longer we'd have to fuzz this test for an even chance of finding a
+    new fingerprint, or None if we don't know, or never expect to.
+
+    We don't show this for behaviors, because most tests run out of those so quickly
+    that there is little to learn from, and we would expect too many.
+    """
+    if not test.evidence.seconds:
+        return None
+    pooled = pool(t.evidence for t in TESTS.values() if t.evidence.seconds)
+    seconds = forecast(test.evidence, pooled).quantile(0.5)
+    return seconds if math.isfinite(seconds) else None
+
+
 def dashboard_event(db_event: DatabaseEvent) -> DashboardEventT | None:
     event: DashboardEventT | None = None
     if db_event.type == "save":
@@ -108,6 +124,7 @@ def dashboard_event(db_event: DatabaseEvent) -> DashboardEventT | None:
                 worker_uuid=value.worker_uuid,
                 reports=[dashboard_report(value)],
                 stability=TESTS[value.nodeid].stability,
+                seconds_to_discovery=seconds_to_discovery(TESTS[value.nodeid]),
             )
         elif db_event.key in [
             DatabaseEventKey.FAILURE_SHRUNK_OBSERVATION,

@@ -1,5 +1,5 @@
 import { test, assert } from "vitest"
-import { formatNumber } from "../src/utils/testStats"
+import { formatNumber, formatRoughTime } from "../src/utils/testStats"
 import { commonPrefix } from "../src/utils/utils"
 
 const cases: Array<[number, string]> = [
@@ -15,6 +15,20 @@ const cases: Array<[number, string]> = [
 for (const [input, expected] of cases) {
   test(`formatNumber(${input})`, function () {
     assert.equal(formatNumber(input), expected)
+  })
+}
+
+const timeCases: Array<[number, string]> = [
+  [0.2, "<1s"],
+  [59.9, "59s"],
+  [60, "1m"],
+  [2 * 60 * 60, "2h"],
+  [3 * 24 * 60 * 60, "3d"],
+]
+
+for (const [input, expected] of timeCases) {
+  test(`formatRoughTime(${input})`, function () {
+    assert.equal(formatRoughTime(input), expected)
   })
 }
 

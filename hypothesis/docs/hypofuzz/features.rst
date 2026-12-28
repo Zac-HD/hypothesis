@@ -64,6 +64,19 @@ observations.  Click on "unstable" in the "Stability" chart to show only those
 inputs, and look for what they have in common under "Test cases".
 
 
+Time to the next discovery
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The dashboard also estimates how much longer you would have to fuzz each test for
+an even chance of finding a new fingerprint, which is a new set of behaviors.  If
+that's days away then more fuzzing is unlikely to tell you much, until the code
+changes.  A dash means that we don't expect to find any more, or haven't started.
+
+No single model of how discoveries slow down suits every test, so we use several,
+and believe each according to how well it has predicted this test and your other
+tests so far.  These are rough estimates: expect them to be right on average, but
+not for any one test.  They are not estimates of when you will find a bug.
+
 Fuzzer details
 --------------
 

@@ -4,6 +4,7 @@ import {
   faCodeBranch,
   faFingerprint,
   faHashtag,
+  faHourglassHalf,
   faLocationPinLock,
   faSeedling,
   faTachometerAlt,
@@ -78,6 +79,12 @@ export function TestTable({ tests, onFilterChange }: Props) {
     <Icon icon={faSeedling} tooltip="Number of inputs since a new behavior" />
   )
   const iconTimeSpent = <Icon icon={faClock} tooltip="Total time spent running" />
+  const iconTimeToDiscovery = (
+    <Icon
+      icon={faHourglassHalf}
+      tooltip="Fuzzing time until an even chance of a new fingerprint"
+    />
+  )
   const iconStability = (
     <Icon
       icon={faLocationPinLock}
@@ -126,6 +133,11 @@ export function TestTable({ tests, onFilterChange }: Props) {
       sortKey: (test: Test) => test.elapsed_time(null),
     },
     {
+      content: iconTimeToDiscovery,
+      align: "right",
+      sortKey: (test: Test) => test.seconds_to_discovery ?? Infinity,
+    },
+    {
       content: iconStability,
       align: "right",
       sortKey: (test: Test) => test.stability ?? 0,
@@ -166,6 +178,9 @@ export function TestTable({ tests, onFilterChange }: Props) {
       <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
         {stats.timeSpent}
       </div>,
+      <div style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+        {stats.timeToDiscovery}
+      </div>,
       <div style={{ textAlign: "center", fontVariantNumeric: "tabular-nums" }}>
         {stats.stability}
       </div>,
@@ -195,6 +210,7 @@ export function TestTable({ tests, onFilterChange }: Props) {
           <InlineStatistic icon={iconExecutions} value={stats.executions} />
           <InlineStatistic icon={iconSinceNewBranch} value={stats.inputsSinceBranch} />
           <InlineStatistic icon={iconTimeSpent} value={stats.timeSpent} />
+          <InlineStatistic icon={iconTimeToDiscovery} value={stats.timeToDiscovery} />
           <InlineStatistic icon={iconStability} value={stats.stability} />
         </div>
       </div>
