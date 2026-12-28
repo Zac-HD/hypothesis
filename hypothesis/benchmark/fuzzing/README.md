@@ -61,3 +61,33 @@ python hypothesis/benchmark/fuzzing/run.py --old old/bin/python --new new/bin/py
 where each Python has the project and one version of `hypothesis[fuzz]` installed. This runs
 the project's code, so use a container if you don't trust it. HypoFuzz skips some tests,
 such as those without a database, and stops at the first failure in each of the others.
+
+## Simulating a campaign
+
+Fuzzing each test alone says nothing about how HypoFuzz shares its time between tests.
+`simulate.py` replays our recordings through its real scheduler, as if one worker had been
+fuzzing all of the tests, and compares that to giving each test the same time:
+
+```
+new/bin/python hypothesis/benchmark/fuzzing/simulate.py <the --output directory>
+```
+
+Run it with a Python which has the version of `hypothesis[fuzz]` whose scheduler you want
+to simulate, which must be recent enough to have `choose_option`. The runs from both
+versions use that one scheduler, so this can't compare schedulers from two releases.
+
+**Treat its results as hypotheses, to confirm by really fuzzing the tests together.** We
+haven't checked this simulator against real fuzzing. We did check the prototype which it's
+based on, for 13 tests from one environment:
+
+- For an older scheduler, which chose tests by a softmax over their recent rates, the
+  simulated share of time for each test was close to the real one, and far closer than
+  guessing that each test got an equal share.
+- For the current scheduler it was no better than that guess, and it overpredicted the
+  number of inputs by about 12%.
+
+It leaves out other workers and the cost of replaying a saved corpus, assumes a fixed cost
+to switch tests, and knows only what is in HypoFuzz's reports, so the evidence that it gives
+the scheduler is an approximation. It assumes that nothing more is found after the end of a
+recording, and tells you how much of the time was extrapolated like that. Use a shorter
+`--budget`, or record for longer, if that's more than a few percent.

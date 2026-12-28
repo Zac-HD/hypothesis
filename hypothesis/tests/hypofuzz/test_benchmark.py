@@ -15,6 +15,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from random import Random
 
 import pytest
 
@@ -26,6 +27,7 @@ sys.path.append(str(BENCHMARK))
 import compare  # noqa: E402
 from measure import measure  # noqa: E402
 from record import BenchmarkError, collect, parse_log, record  # noqa: E402
+from simulate import Recording, equal_time, hypofuzz_time, simulate  # noqa: E402
 
 needs_monitoring = pytest.mark.skipif(
     sys.version_info < (3, 12), reason="uses sys.monitoring"
@@ -215,3 +217,76 @@ def test_our_targets_pass():
         cwd=BENCHMARK / "targets",
         check=True,
     )
+
+
+def recorded_run(*found_at, seconds=100, failed_at=None):
+    """A run which made ten inputs each second, and spent half of its time
+    fuzzing by HypoFuzz's own clock."""
+    end = seconds if failed_at is None else failed_at
+    return new_run(*found_at, seconds=seconds, failed_at=failed_at) | {
+        "reports": [
+            {
+                "at": at,
+                "elapsed_time": at / 2,
+                "behaviors": sum(t <= at for t in found_at),
+                "inputs": 10 * at,
+            }
+            for at in sorted({*found_at, end})
+        ]
+    }
+
+
+def test_recording_interpolates_and_extrapolates():
+    recording = Recording(recorded_run(10, 50))
+    assert recording.seconds_per_input == 0.1
+    assert recording.evidence(0) == (0, 0)
+    assert recording.evidence(30) == (1, 15)
+    assert recording.evidence(50) == (2, 25)
+    assert recording.evidence(200) == (2, 100)
+
+
+def test_equal_time_reuses_what_a_failing_test_leaves():
+    recordings = [
+        Recording(recorded_run(1)),
+        Recording(recorded_run(1, failed_at=10)),
+        Recording(recorded_run(1)),
+    ]
+    assert equal_time(recordings, budget=30) == [10, 10, 10]
+    assert equal_time(recordings, budget=90) == [40, 10, 40]
+
+
+def test_simulates_the_real_scheduler():
+    recordings = [
+        Recording(recorded_run(*range(1, 100))),
+        Recording(recorded_run(1)),
+        Recording(recorded_run(1, failed_at=2)),
+    ]
+    spent = hypofuzz_time(recordings, budget=90, switch_cost=0.01, random=Random(0))
+    # we lose a little to switching
+    assert 85 < sum(spent) < 90
+    assert spent[0] > 3 * spent[1]
+    assert 0 < spent[2] <= 2
+    assert spent == hypofuzz_time(
+        recordings, budget=90, switch_cost=0.01, random=Random(0)
+    )
+
+
+def test_simulation_stops_if_every_test_has_failed():
+    recordings = [Recording(recorded_run(1, failed_at=2))] * 2
+    spent = hypofuzz_time(recordings, budget=90, switch_cost=0, random=Random(0))
+    assert spent == [2, 2]
+
+
+def test_simulation_reports_how_much_it_extrapolated():
+    tests = {"a": {"old": [recorded_run(1, 80)], "new": [recorded_run(1, 2)]}}
+
+    def result(budget):
+        return simulate(tests, budget=budget, switch_cost=0, samples=3)
+
+    short, long = result(50), result(200)
+    for scheduler in ("hypofuzz", "equal"):
+        assert short["old", scheduler]["score"] == 0.5
+        assert short["new", scheduler]["score"] == 1
+        assert short["old", scheduler]["extrapolated"] == 0
+        assert long["old", scheduler]["score"] == 1
+        assert long["old", scheduler]["extrapolated"] == pytest.approx(0.5)
