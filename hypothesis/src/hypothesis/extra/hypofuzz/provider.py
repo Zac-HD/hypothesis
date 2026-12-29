@@ -16,7 +16,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Generator, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
-from enum import Enum, IntEnum
+from enum import IntEnum
 from random import Random
 from typing import Any, TypeVar, cast
 
@@ -38,9 +38,11 @@ from hypothesis.extra.hypofuzz.database import (
     DatabaseEventKey,
     FailureState,
     HypofuzzDatabase,
+    InputSource,
     Observation,
     Phase,
     Report,
+    SourceCounts,
     Stability,
     StatusCounts,
     test_keys_key,
@@ -120,15 +122,6 @@ class QueuePriority(IntEnum):
     COVERING = 5
 
 
-class InputSource(Enum):
-    """How we made an input which didn't come from the queue."""
-
-    # every choice drawn afresh
-    BLACKBOX = "blackbox"
-    # an edit to an input from the corpus
-    MUTATION = "mutation"
-
-
 FAILURE_PRIORITIES = {
     FailureState.SHRUNK: QueuePriority.FAILURE_SHRUNK,
     FailureState.UNSHRUNK: QueuePriority.FAILURE_UNSHRUNK,
@@ -140,9 +133,11 @@ FAILURE_PRIORITIES = {
 class State:
     choices: ChoicesHolesT
     priority: QueuePriority | None
-    # None if this input is from the queue, was chosen by Hypothesis, or was made
-    # before we had a corpus to mutate or to improve on a target
+    # None if this input is from the queue, was chosen by Hypothesis, or was made to
+    # improve on a target
     source: InputSource | None
+    # whether this input tells us anything about which source is better
+    compare_sources: bool
     # for measuring how long this takes, and for when it happened
     start_time: float
     timestamp: float
@@ -238,6 +233,8 @@ class HypofuzzProvider(PrimitiveProvider):
         self.source_rates = {source: BehaviorRate() for source in InputSource}
         # whether the last input we made was to improve on a target
         self._is_climbing = False
+        # Every valid input we've made, by source. See after_test_case.
+        self.source_counts = {source: SourceCounts() for source in InputSource}
 
         self.random = Random()
         self.phase: Phase | None = None
@@ -600,6 +597,7 @@ class HypofuzzProvider(PrimitiveProvider):
         self.reproduced_shrunk_failure = False
 
         source = None
+        compare_sources = False
         data = self._cd or current_build_context().data
         if data.prefix:
             # Hypothesis is replaying choices of its own, as when it runs a known
@@ -611,13 +609,14 @@ class HypofuzzProvider(PrimitiveProvider):
             choices, priority, extra_queue_data = self._test_case_choices()
             data.set_prefix(choices, on_misalignment="fresh")
             assert self.corpus is not None
-            # Until we have a corpus there's only one way to make an input, and the
-            # first one is both slow and finds many behaviors, so it would tell us
-            # nothing useful about which source is better.
-            # Nor does an input which was only meant to have a better score.
-            if priority is None and self.corpus.fingerprints and not self._is_climbing:
+            # An input which was only meant to have a better score is from neither.
+            if priority is None and not self._is_climbing:
                 # an empty mutant draws everything afresh, so it's not really one
                 source = InputSource.MUTATION if choices else InputSource.BLACKBOX
+                # Until we have a corpus there's only one way to make an input, and
+                # the first one is both slow and finds many behaviors, so it would
+                # tell us nothing useful about which source is better.
+                compare_sources = bool(self.corpus.fingerprints)
         # We're aiming for a rolling buffer of the last n observations, downsampling
         # to one per second if we're executing more than one test case per second.
         # Decide whether to save the observation before running, so that runtime
@@ -642,6 +641,7 @@ class HypofuzzProvider(PrimitiveProvider):
             fresh_provider=ConjectureData(random=self.random).provider,
             priority=priority,
             source=source,
+            compare_sources=compare_sources,
             start_time=start,
             timestamp=wall_time(),
             extra_queue_data=extra_queue_data,
@@ -811,11 +811,20 @@ class HypofuzzProvider(PrimitiveProvider):
             # include |event| and |target| as pseudo-branch behaviors.
             bucket_features(observation.features)
         )
+        status = observation.metadata.data_status
+        if self._state.source is not None and status >= Status.VALID:
+            # We estimate probabilities from the counts for BLACKBOX, so those have
+            # to be a random sample. Whether to count an input can depend on how we
+            # made it, but never on what it did: not whether it was stable, or added
+            # to the corpus, or was the first input which did either.
+            counts = self.source_counts[self._state.source]
+            counts.inputs += 1
+            counts.hits.update(behaviors)  # type: ignore
+
         # there are multiple reasons why we might queue for stability. We
         # consolidate them all into a single re-execution.
         queue_for_stability = set()
 
-        status = observation.metadata.data_status
         if self._state.priority in FAILURE_PRIORITIES.values():
             assert self._state.extra_queue_data is not None
             failure_state, failure, from_peer = self._state.extra_queue_data
@@ -949,7 +958,8 @@ class HypofuzzProvider(PrimitiveProvider):
 
         self.elapsed_time += elapsed_time
         self.status_counts[status] += 1
-        if self._state.source is not None:
+        if self._state.compare_sources:
+            assert self._state.source is not None
             self.source_rates[self._state.source].update(
                 behaviors=0, seconds=elapsed_time
             )
@@ -1011,7 +1021,9 @@ class HypofuzzProvider(PrimitiveProvider):
                     "behaviors": behaviors,
                     "reasons": queue_for_stability,
                     "origin": self._state.priority,
-                    "source": self._state.source,
+                    "source": (
+                        self._state.source if self._state.compare_sources else None
+                    ),
                 },
             )
 

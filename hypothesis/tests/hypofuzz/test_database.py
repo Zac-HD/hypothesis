@@ -30,11 +30,14 @@ from hypothesis.extra.hypofuzz.database import (
     ObservationMetadata,
     Phase,
     Report,
+    WorkerCounts,
     test_keys_key,
 )
 from hypothesis.extra.hypofuzz.database.database import (
+    BehaviorCountsEntry,
     _failure_observation_postfix,
     _failure_postfix,
+    behavior_counts_key,
     corpus_key,
     failures_key,
     reports_key,
@@ -283,6 +286,12 @@ def reports():
     )
 
 
+def worker_counts():
+    return st.builds(
+        WorkerCounts, timestamp=st.floats(allow_nan=False), branches=st.just([])
+    )
+
+
 @given(observations())
 def test_observation_roundtrip(observation):
     encoded = bytes(json.dumps(observation, cls=HypofuzzEncoder), "ascii")
@@ -360,6 +369,12 @@ def _failure_observation_key(*, state: FailureState) -> bytes:
             DatabaseEventKey.FAILURE_FIXED_OBSERVATION,
             observations,
             "json",
+        ),
+        (
+            behavior_counts_key,
+            DatabaseEventKey.BEHAVIOR_COUNTS,
+            worker_counts,
+            BehaviorCountsEntry._encode,
         ),
     ],
 )

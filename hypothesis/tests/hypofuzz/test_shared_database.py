@@ -33,6 +33,7 @@ from hypothesis.extra.hypofuzz.database import (
     HypofuzzDatabase,
     HypofuzzEncoder,
     Phase,
+    WorkerCounts,
     WorkerProgress,
 )
 from hypothesis.extra.hypofuzz.database.database import (
@@ -66,9 +67,20 @@ PROGRESS = WorkerProgress(
     replay_seconds=0.0,
 )
 
+COUNTS = WorkerCounts(
+    worker_uuid="peer",
+    nodeid="test_a",
+    timestamp=0.0,
+    code_version="v1",
+    environment="here",
+    inputs={"blackbox": 10, "mutation": 5},
+    branches=[["a.py", "a.py", [[1, 0, 2, 4, 3, 0]]]],
+    events={"event:a": [1, 2]},
+)
+
 
 @pytest.mark.parametrize(
-    "saved", [minimal(reports()), minimal(observations()), IDENTITY, PROGRESS]
+    "saved", [minimal(reports()), minimal(observations()), IDENTITY, PROGRESS, COUNTS]
 )
 def test_parses_what_newer_versions_save(saved):
     encoded = json.loads(json.dumps(dataclasses.asdict(saved), cls=HypofuzzEncoder))

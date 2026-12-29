@@ -72,6 +72,7 @@ from hypothesis.extra.hypofuzz.database import (
     ObservationMetadata,
     ObservationStatus,
     Phase,
+    WorkerCounts,
     WorkerIdentity,
     WorkerProgress,
     convert_db_key,
@@ -117,7 +118,8 @@ MIN_COMMITMENT = 0.25
 REFRESH_INTERVAL = 60.0
 # How far apart in seconds the clocks of different workers might be
 MAX_CLOCK_SKEW = 60.0
-# How long in seconds we keep the progress of workers which have stopped
+# How long in seconds we keep the progress of workers which have stopped, and their
+# counts for any other version of the code
 PROGRESS_EXPIRY = 24 * 60 * 60
 
 
@@ -276,7 +278,9 @@ class FuzzTarget:
         self.peers = PeerProgress()
         self.provider.is_shared = lambda: self.peers.count_active > 0
         self.code_version = ""
+        self.repository: Path | None = None
         self._saved_progress: WorkerProgress | None = None
+        self._saved_counts: WorkerCounts | None = None
 
     def _fail_fatally(self, exception: BaseException) -> NoReturn:
         cause: BaseException | None = exception
@@ -654,6 +658,7 @@ class FuzzTarget:
     def save_progress(self, *, committed_seconds: float = 0.0) -> None:
         """Tell other workers what we know about this target, and how long we're
         about to fuzz it for."""
+        self.save_counts()
         self._update_rates()
         previous = self._saved_progress
         if (
@@ -685,6 +690,40 @@ class FuzzTarget:
         )
         self.database.progress.save(
             self.database_key, self._saved_progress, replaces=previous
+        )
+
+    def save_counts(self, *, stopping: bool = False) -> None:
+        """Save how many inputs from each source hit each behavior, if we have twice
+        as many as we last saved, or any more if we're stopping."""
+        counts = self.provider.source_counts
+        total = sum(c.inputs for c in counts.values())
+        previous = self._saved_counts
+        now = wall_time()
+        if previous is None:
+            if not total:
+                return
+            self.database.behavior_counts.delete_outdated(
+                self.database_key,
+                code_version=self.code_version,
+                before=now - PROGRESS_EXPIRY,
+            )
+        elif (
+            total < previous.total_inputs + (1 if stopping else previous.total_inputs)
+            # so that workers with newer code can tell that we're still running
+            and previous.timestamp > now - PROGRESS_EXPIRY / 2
+        ):
+            return
+        self._saved_counts = WorkerCounts.from_counts(
+            counts,
+            repository=self.repository,
+            worker_uuid=process_uuid(),
+            nodeid=self.nodeid,
+            timestamp=now,
+            code_version=self.code_version,
+            environment=environment(),
+        )
+        self.database.behavior_counts.save(
+            self.database_key, self._saved_counts, replaces=previous
         )
 
     def refresh(self) -> None:
@@ -883,6 +922,7 @@ class FuzzWorker:
                 try:
                     if target is self._current_target:
                         target.save_progress()
+                    target.save_counts(stopping=True)
                     target.database.flush()
                     if target.provider.db is not None:
                         target.provider.db.flush()
@@ -913,8 +953,10 @@ class FuzzWorker:
         self.db.worker_identities.save(self.worker_identity)
 
         code_version = _code_version(in_directory=directory)
+        repository = _git_root(in_directory=directory)
         for target in self.targets.values():
             target.code_version = code_version
+            target.repository = repository
             self.event_dispatch[target.database_key].append(target)
         # listen before we first read each target, so that we don't miss anything
         # in between.
@@ -1049,6 +1091,22 @@ def _git_head(*, in_directory: Path | None = None) -> str | None:
         ).strip()
     except Exception:
         return None
+
+
+@cache
+def _git_root(*, in_directory: Path) -> Path | None:
+    try:
+        root = subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            timeout=10,
+            text=True,
+            encoding="utf-8",
+            cwd=in_directory,
+            stderr=subprocess.PIPE,
+        ).strip()
+    except Exception:
+        return None
+    return Path(root)
 
 
 @cache

@@ -37,9 +37,12 @@ from hypothesis.database import (
 from hypothesis.extra.hypofuzz.database.models import (
     FailureState,
     FatalFailure,
+    InputSource,
     Observation,
     ObservationMetadata,
     Report,
+    SourceCounts,
+    WorkerCounts,
     WorkerIdentity,
     WorkerProgress,
 )
@@ -58,6 +61,7 @@ corpus_key = covering_key(b"")
 failures_key = b".hypofuzz.failures"
 fatal_failure_key = b".hypofuzz.fatal_failure"
 progress_key = b".hypofuzz.progress"
+behavior_counts_key = b".hypofuzz.behavior_counts"
 
 
 def _encode(data: Any) -> bytes:
@@ -138,6 +142,7 @@ class DatabaseEventKey(Enum):
     FAILURE_FIXED = "failure_fixed"
     FAILURE_FATAL = "failure_fatal"
     PROGRESS = "progress"
+    BEHAVIOR_COUNTS = "behavior_counts"
 
     ROLLING_OBSERVATION = "rolling_observation"
     CORPUS_OBSERVATION = "corpus_observation"
@@ -488,6 +493,66 @@ class ProgressEntry(DatabaseEntry):
         return [progress for progress in values if progress is not None]
 
 
+class BehaviorCountsEntry(DatabaseEntry):
+    parse: Any = WorkerCounts.from_json
+    key = DatabaseEventKey.BEHAVIOR_COUNTS
+
+    @staticmethod
+    def matches(full_key: bytes) -> bool:
+        return full_key.endswith(behavior_counts_key)
+
+    @staticmethod
+    def _encode(counts: WorkerCounts) -> bytes:
+        # this is mostly short lists of numbers, so spaces would add up
+        return json.dumps(vars(counts), separators=(",", ":")).encode("ascii")
+
+    def save(
+        self, key: bytes, counts: WorkerCounts, *, replaces: WorkerCounts | None
+    ) -> None:
+        # save before deleting, so that our counts are never missing
+        self.db.save(key + behavior_counts_key, self._encode(counts))
+        if replaces is not None:
+            self.db.delete(key + behavior_counts_key, self._encode(replaces))
+
+    def delete_outdated(self, key: bytes, *, code_version: str, before: float) -> None:
+        """Delete what was saved before this time for any other version of the code."""
+        # list(), because we can't change the database while iterating over it
+        for value in list(self.db.fetch(key + behavior_counts_key)):
+            counts = WorkerCounts.from_json(value)
+            if (
+                counts is not None
+                and counts.code_version != code_version
+                and counts.timestamp < before
+            ):
+                self.db.delete(key + behavior_counts_key, value)
+
+    def fetch(self, key: bytes) -> list[WorkerCounts]:
+        values = map(WorkerCounts.from_json, self.db.fetch(key + behavior_counts_key))
+        return [counts for counts in values if counts is not None]
+
+    def fetch_merged(
+        self, key: bytes, *, code_version: str, environment: str
+    ) -> dict[InputSource, SourceCounts]:
+        """The total over every worker which ran this version of the code in this
+        environment. Branches in files inside the repository are relative to it."""
+        latest: dict[tuple[str, str], WorkerCounts] = {}
+        for counts in self.fetch(key):
+            if (counts.code_version, counts.environment) != (code_version, environment):
+                continue
+            # A worker might not have deleted what it replaced, if it's doing that
+            # now or was killed first. Its counts only ever go up.
+            worker = (counts.worker_uuid, counts.nodeid)
+            if (
+                worker not in latest
+                or counts.total_inputs > latest[worker].total_inputs
+            ):
+                latest[worker] = counts
+        merged = {source: SourceCounts() for source in InputSource}
+        for counts in latest.values():
+            counts.add_to(merged)
+        return merged
+
+
 class WorkerIdentityEntry(DatabaseEntry):
     parse: Any = WorkerIdentity.from_json
     key = DatabaseEventKey.WORKER_IDENTITY
@@ -552,6 +617,7 @@ ALL_ENTRIES: list[type[DatabaseEntry]] = [
     FailureObservationUnshrunkEntry,
     FatalFailureEntry,
     ProgressEntry,
+    BehaviorCountsEntry,
     WorkerIdentityEntry,
 ]
 
@@ -632,6 +698,7 @@ class HypofuzzDatabase:
         self.corpus_observations = CorpusObservationEntry(self)
         self.fatal_failures = FatalFailureEntry(self)
         self.progress = ProgressEntry(self)
+        self.behavior_counts = BehaviorCountsEntry(self)
         self.worker_identities = WorkerIdentityEntry(self)
         self.worker_uuids = WorkerUUIDEntry(self)
 

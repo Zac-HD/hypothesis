@@ -9,8 +9,11 @@
 # obtain one at https://mozilla.org/MPL/2.0/.
 
 import json
-from dataclasses import dataclass, fields
+from collections import Counter, defaultdict
+from contextlib import suppress
+from dataclasses import dataclass, field, fields
 from enum import Enum
+from pathlib import Path
 from typing import (
     Any,
     Literal,
@@ -19,6 +22,7 @@ from typing import (
 )
 
 from hypothesis.extra.hypofuzz.utils import convert_to_fuzzjson, environment
+from hypothesis.internal.branches import Branch, Location
 from hypothesis.internal.conjecture.data import Status
 from hypothesis.internal.observability import (
     ObservationMetadata as HypothesisObservationMetadata,
@@ -344,3 +348,109 @@ class WorkerProgress(FromJSON):
     total_seconds: float
     # about how long it would take another worker to replay the corpus
     replay_seconds: float
+
+
+class InputSource(Enum):
+    """How we made an input which didn't come from the queue."""
+
+    # every choice drawn afresh
+    BLACKBOX = "blackbox"
+    # an edit to an input from the corpus
+    MUTATION = "mutation"
+
+
+@dataclass(frozen=False, slots=True)
+class SourceCounts:
+    """How many valid inputs were from one source, and how many of those hit each
+    behavior."""
+
+    inputs: int = 0
+    hits: Counter[Branch | str] = field(default_factory=Counter)
+
+
+@dataclass(frozen=True, slots=False)
+class WorkerCounts(FromJSON):
+    """
+    The SourceCounts which one worker has for one test. Each worker replaces its
+    own as it goes, and they outlive it.
+
+    There can be thousands of behaviors, so we name each file and source only once.
+    """
+
+    worker_uuid: str
+    # one worker might have several tests with the same database key
+    nodeid: str
+    timestamp: float
+    # We can only add up counts for the same version of the code. The environment
+    # matters too, because each version of Python has its own idea of where
+    # branches are.
+    code_version: str
+    environment: str
+    # The number of valid inputs from each source, by InputSource.value. All of the
+    # counts below are lists with one item for each of these, in the same order.
+    inputs: dict[str, int]
+    # (start filename, end filename, [(start line, start column, end line,
+    # end column, *counts), ...]). Files inside the repository are relative to it,
+    # because workers might each have their own checkout.
+    branches: list[list[Any]]
+    events: dict[str, list[int]]
+
+    @classmethod
+    def from_counts(
+        cls,
+        counts: dict[InputSource, SourceCounts],
+        *,
+        repository: Path | None,
+        **kwargs: Any,
+    ) -> Self:
+        def relative(filename: str) -> str:
+            if repository is not None:
+                with suppress(ValueError):
+                    return Path(filename).relative_to(repository).as_posix()
+            return filename
+
+        by_file: dict[tuple[str, str], list[list[int | None]]] = defaultdict(list)
+        events = {}
+        for behavior in set().union(*(c.hits for c in counts.values())):
+            hits = [c.hits[behavior] for c in counts.values()]
+            if isinstance(behavior, str):
+                events[behavior] = hits
+            else:
+                start, end = behavior.start, behavior.end
+                by_file[start.filename, end.filename].append(
+                    [start.line, start.column, end.line, end.column, *hits]
+                )
+        return cls(
+            inputs={source.value: c.inputs for source, c in counts.items()},
+            branches=[
+                [relative(start), relative(end), rows]
+                for (start, end), rows in by_file.items()
+            ],
+            events=events,
+            **kwargs,
+        )
+
+    @property
+    def total_inputs(self) -> int:
+        return sum(self.inputs.values())
+
+    def add_to(self, counts: dict[InputSource, SourceCounts]) -> None:
+        """Add our counts to these, except from sources which only a newer version of
+        Hypothesis has."""
+        by_value = {source.value: source for source in counts}
+        for i, (value, inputs) in enumerate(self.inputs.items()):
+            if value not in by_value:
+                continue
+            total = counts[by_value[value]]
+            total.inputs += inputs
+            for event, hits in self.events.items():
+                if hits[i]:
+                    total.hits[event] += hits[i]
+            for start, end, rows in self.branches:
+                for start_line, start_column, end_line, end_column, *hits in rows:
+                    if hits[i]:
+                        branch = Branch.make(
+                            Location(start, start_line, start_column),
+                            Location(end, end_line, end_column),
+                        )
+                        total.hits[branch] += hits[i]
