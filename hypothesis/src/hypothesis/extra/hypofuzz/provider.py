@@ -26,6 +26,7 @@ from hypothesis import settings
 from hypothesis.control import current_build_context
 from hypothesis.database import BackgroundWriteDatabase
 from hypothesis.extra.hypofuzz.bayes import BehaviorRate
+from hypothesis.extra.hypofuzz.blackbox import BlackboxTracker
 from hypothesis.extra.hypofuzz.corpus import (
     Behavior,
     Choices,
@@ -143,6 +144,9 @@ class State:
     # None if this input is from the queue, was chosen by Hypothesis, or was made
     # before we had a corpus to mutate or to improve on a target
     source: InputSource | None
+    # whether every choice is drawn afresh. Unlike `source`, this includes inputs
+    # from before we had a corpus.
+    is_blackbox: bool
     # for measuring how long this takes, and for when it happened
     start_time: float
     timestamp: float
@@ -236,6 +240,11 @@ class HypofuzzProvider(PrimitiveProvider):
         self.behaviors_by_origin: Counter[QueuePriority | None] = Counter()
         # how quickly each way of making new inputs is discovering behaviors
         self.source_rates = {source: BehaviorRate() for source in InputSource}
+        # What we've covered with inputs that were drawn afresh, whether or not a
+        # mutated input had already covered it. source_rates isn't suitable for
+        # estimating what we'd cover without mutation, because it only counts each
+        # behavior for whichever source was first to discover it.
+        self.blackbox = BlackboxTracker()
         # whether the last input we made was to improve on a target
         self._is_climbing = False
 
@@ -644,6 +653,7 @@ class HypofuzzProvider(PrimitiveProvider):
             fresh_provider=ConjectureData(random=self.random).provider,
             priority=priority,
             source=source,
+            is_blackbox=priority is None and not choices,
             start_time=start,
             timestamp=wall_time(),
             extra_queue_data=extra_queue_data,
@@ -942,6 +952,25 @@ class HypofuzzProvider(PrimitiveProvider):
                     self.source_rates[source].update(behaviors=discovered, seconds=0)
                 self.since_new_behavior = 0
 
+        # We don't know whether to believe the coverage of an input which we're about
+        # to re-execute, so count that once we have.
+        blackbox_behaviors = None
+        if self._state.is_blackbox and "covering" not in queue_for_stability:
+            if status >= Status.VALID:
+                blackbox_behaviors = behaviors
+        elif self._state.priority is QueuePriority.STABILITY:
+            assert self._state.extra_queue_data is not None
+            if (
+                self._state.extra_queue_data["is_blackbox"]
+                and "covering" in self._state.extra_queue_data["reasons"]
+            ):
+                blackbox_behaviors = self._state.extra_queue_data["behaviors"]
+        if (
+            blackbox_behaviors is not None
+            and blackbox_behaviors in self.corpus.fingerprints
+        ):
+            self.blackbox.update(blackbox_behaviors)
+
         # always consider executions for failures in the corpus, regardless of
         # stability status / replaying for stability. We still want to report
         # flaky / unstable failures, unlike flaky / unstable coverage.
@@ -955,6 +984,9 @@ class HypofuzzProvider(PrimitiveProvider):
             self.source_rates[self._state.source].update(
                 behaviors=0, seconds=elapsed_time
             )
+        if self._state.is_blackbox:
+            self.blackbox.ninputs += 1
+            self.blackbox.elapsed_time += elapsed_time
         if self._state.priority is None:
             # this was a "useful" / mutated / not-replayed-from-a-queue input.
             self.elapsed_time_mutated += elapsed_time
@@ -1014,6 +1046,7 @@ class HypofuzzProvider(PrimitiveProvider):
                     "reasons": queue_for_stability,
                     "origin": self._state.priority,
                     "source": self._state.source,
+                    "is_blackbox": self._state.is_blackbox,
                 },
             )
 

@@ -539,6 +539,17 @@ $mobile-breakpoint: 768px;
     }
 }
 
+.fuzzing-advantage {
+    color: #666;
+
+    &__headline {
+        font-size: 1.5rem;
+        font-weight: bold;
+        color: #2c3e50;
+        margin-bottom: 0.3rem;
+    }
+}
+
 .card {
     background: white;
     padding: 15px 20px;
@@ -743,12 +754,22 @@ $mobile-breakpoint: 768px;
                 stroke-opacity: 1;
             }
 
+            &__estimate {
+                stroke-linecap: round;
+                stroke-dasharray: 1 5;
+            }
+
             // important to keep this below __failing so it has greater specificity and overrides
             // the stroke width for selected+failing lines
             &__selected {
                 stroke-width: 4;
             }
         }
+    }
+
+    &__estimate-legend {
+        font-size: 0.8rem;
+        color: #666;
     }
 
     &__color-legend {

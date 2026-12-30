@@ -1,4 +1,5 @@
 import {
+  BlackboxCurve,
   Dataclass,
   Failure,
   FatalFailure,
@@ -62,6 +63,7 @@ export class Test extends Dataclass<Test> {
     public fatal_failure: FatalFailure | null,
     public reports_by_worker: Map<string, Report[]>,
     public stability: number | null,
+    public blackbox: BlackboxCurve | null = null,
   ) {
     super()
     this.linear_reports = []
@@ -108,6 +110,7 @@ export class Test extends Dataclass<Test> {
         ]),
       ),
       data.stability,
+      data.blackbox ?? null,
     )
   }
 

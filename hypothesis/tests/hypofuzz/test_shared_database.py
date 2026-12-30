@@ -52,6 +52,7 @@ from hypothesis.extra.hypofuzz.hypofuzz import (
 
 from tests.common.debug import minimal
 from tests.hypofuzz.common import write_test_for_this_process
+from tests.hypofuzz.test_blackbox import coverage
 from tests.hypofuzz.test_database import observations, reports
 from tests.hypofuzz.test_internals import IDENTITY
 
@@ -70,7 +71,14 @@ PROGRESS = WorkerProgress(
 
 
 @pytest.mark.parametrize(
-    "saved", [minimal(reports()), minimal(observations()), IDENTITY, PROGRESS]
+    "saved",
+    [
+        minimal(reports()),
+        minimal(observations()),
+        IDENTITY,
+        PROGRESS,
+        coverage("a", counts={"0": 1}),
+    ],
 )
 def test_parses_what_newer_versions_save(saved):
     encoded = json.loads(json.dumps(dataclasses.asdict(saved), cls=HypofuzzEncoder))

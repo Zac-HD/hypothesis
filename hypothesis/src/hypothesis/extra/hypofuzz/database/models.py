@@ -344,3 +344,40 @@ class WorkerProgress(FromJSON):
     total_seconds: float
     # about how long it would take another worker to replay the corpus
     replay_seconds: float
+
+
+@dataclass(frozen=True, slots=False)
+class IncidenceCounts(FromJSON):
+    """
+    How many inputs had each of some set of things, keyed by the hash of each thing
+    in hexadecimal. We keep only those with the smallest hashes, having halved the
+    range of hashes to keep this many times.
+    """
+
+    halvings: int
+    counts: dict[str, int]
+
+
+@dataclass(frozen=True, slots=False)
+class BlackboxCoverage(FromJSON):
+    """
+    What some workers have covered with only those inputs which they generated from
+    scratch. Each worker replaces its own as it goes, and they outlive it.
+    """
+
+    worker_uuids: list[str]
+    timestamp: float
+    # We can only add up the counts for the same code. The location of a branch
+    # might also depend on the version of Python.
+    code_version: str
+    environment: str
+    ninputs: int
+    elapsed_time: float
+    behaviors: IncidenceCounts
+    fingerprints: IncidenceCounts
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], /) -> Self:
+        for name in ["behaviors", "fingerprints"]:
+            data[name] = IncidenceCounts.from_dict(data[name])
+        return super().from_dict(data)

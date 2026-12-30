@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any, ClassVar, Literal, TypedDict
 
+from hypothesis.extra.hypofuzz.blackbox import BlackboxCurve, blackbox_curve
 from hypothesis.extra.hypofuzz.dashboard.test import Test
 from hypothesis.extra.hypofuzz.database import (
     FailureState,
@@ -76,6 +77,7 @@ class DashboardTest(TypedDict):
     fatal_failure: DashboardFatalFailure | None
     reports_by_worker: dict[str, list[DashboardReport]]
     stability: float | None
+    blackbox: BlackboxCurve | None
 
 
 # keep in sync with DashboardEventType in DataProvider.tsx
@@ -91,6 +93,7 @@ class DashboardEventType(IntEnum):
     TEST_LOAD_FINISHED = 7
     SET_FATAL_FAILURE = 8
     REMOVE_CORPUS_OBSERVATIONS = 9
+    SET_BLACKBOX = 10
 
 
 ObservationType = Literal["rolling", "corpus"]
@@ -174,6 +177,13 @@ class SetFatalFailureEvent(DashboardEvent):
     fatal_failure: DashboardFatalFailure | None
 
 
+@dataclass
+class SetBlackboxEvent(DashboardEvent):
+    type = DashboardEventType.SET_BLACKBOX
+    nodeid: str
+    blackbox: BlackboxCurve | None
+
+
 DashboardEventT = (
     AddTestsEvent
     | AddReportsEvent
@@ -184,6 +194,7 @@ DashboardEventT = (
     | SetStatusEvent
     | TestLoadFinishedEvent
     | SetFatalFailureEvent
+    | SetBlackboxEvent
 )
 
 
@@ -241,6 +252,7 @@ def dashboard_test(test: Test) -> DashboardTest:
             for worker_uuid, reports in test.reports_by_worker.items()
         },
         "stability": test.stability,
+        "blackbox": blackbox_curve(test.blackbox),
     }
 
 

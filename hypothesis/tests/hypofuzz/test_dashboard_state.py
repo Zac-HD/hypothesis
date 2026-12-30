@@ -53,6 +53,7 @@ from tests.hypofuzz.common import (
     wait_for,
     write_test_for_this_process,
 )
+from tests.hypofuzz.test_blackbox import coverage
 from tests.hypofuzz.test_database import observations, reports
 
 OTHER_KEY = b"k" * DatabaseEvent.DATABASE_KEY_LENGTH
@@ -598,6 +599,7 @@ def test_serves_api_and_websockets(dash):
     dash.db.corpus_observations.save(dash.key, (1,), observation)
     dash.db.failures(state=FailureState.SHRUNK).save(dash.key, (2,), observation)
     dash.db.fatal_failures.save(dash.key, FatalFailure(nodeid, "traceback"))
+    dash.db.blackbox.save(dash.key, coverage("a", ninputs=10))
 
     def get(port, path):
         response = requests.get(f"http://localhost:{port}{path}", timeout=WAIT)
@@ -617,6 +619,7 @@ def test_serves_api_and_websockets(dash):
         test = get(port, f"/api/tests/{nodeid}")
         assert test["fatal_failure"] == {"traceback": "traceback"}
         assert test["failures"].keys() == {"reason"}
+        assert test["blackbox"]["ninputs"] == 10
         assert len(test["rolling_observations"]) == 1
         assert len(test["corpus_observations"]) == 1
 
@@ -651,6 +654,7 @@ def test_serves_api_and_websockets(dash):
             DashboardEventType.SET_STATUS,
             DashboardEventType.ADD_TESTS,
             DashboardEventType.ADD_REPORTS,
+            DashboardEventType.SET_BLACKBOX,
             DashboardEventType.TEST_LOAD_FINISHED,
         ]
         assert len(events[2]["reports"]) == 2
@@ -659,11 +663,12 @@ def test_serves_api_and_websockets(dash):
         assert [DashboardEventType(event["type"]) for event in events] == [
             DashboardEventType.ADD_TESTS,
             DashboardEventType.ADD_REPORTS,
+            DashboardEventType.SET_BLACKBOX,
             DashboardEventType.ADD_OBSERVATIONS,
             DashboardEventType.ADD_OBSERVATIONS,
             DashboardEventType.TEST_LOAD_FINISHED,
         ]
-        assert [len(event["observations"]) for event in events[2:4]] == [1, 1]
+        assert [len(event["observations"]) for event in events[3:5]] == [1, 1]
         assert read_websocket(port, nodeid="unknown", until=loaded) == []
         # each client is forgotten when it disconnects
         wait_for(lambda: not websockets, interval=0.01)
@@ -1173,3 +1178,26 @@ def test_dashboard_refreshes_without_writing(dash, monkeypatch, capsys):
     serve(dash, client=client)
     assert len(state.TESTS[dash.nodeid].linear_reports) == 1
     assert "ConnectionError" in capsys.readouterr().err
+
+
+def test_combines_blackbox_coverage_as_workers_replace_it(dash):
+    dash.load()
+
+    def ninputs(value):
+        event = save(DatabaseEventKey.BLACKBOX, value, database_key=dash.key)
+        event = state.dashboard_event(event)
+        return None if event is None else event.blackbox.ninputs
+
+    assert ninputs(coverage("a", ninputs=10)) == 10
+    assert ninputs(coverage("b", ninputs=5)) == 15
+    assert ninputs(coverage("a", ninputs=20)) == 25
+    # which might arrive out of order
+    assert ninputs(coverage("a", ninputs=10)) is None
+    # and we might only hear of these when we refresh
+    dash.db.blackbox.save(dash.key, coverage("c", ninputs=1))
+    (missed,) = state.missed_events(dash.key)
+    assert ninputs(missed.value) == 26
+    assert state.missed_events(dash.key) == []
+
+    unknown = save(DatabaseEventKey.BLACKBOX, coverage("d"), database_key=OTHER_KEY)
+    assert state.dashboard_event(unknown) is None

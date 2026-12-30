@@ -17,8 +17,10 @@ from hypothesis.extra.hypofuzz.database.database import (
     test_keys_key,
 )
 from hypothesis.extra.hypofuzz.database.models import (
+    BlackboxCoverage,
     FailureState,
     FatalFailure,
+    IncidenceCounts,
     Observation,
     ObservationMetadata,
     ObservationStatus,
@@ -34,6 +36,7 @@ from hypothesis.extra.hypofuzz.database.utils import convert_db_key
 from hypothesis.internal.conjecture.choice import ChoicesT
 
 __all__ = [
+    "BlackboxCoverage",
     "ChoicesT",
     "DatabaseEvent",
     "DatabaseEventKey",
@@ -41,6 +44,7 @@ __all__ = [
     "FatalFailure",
     "HypofuzzDatabase",
     "HypofuzzEncoder",
+    "IncidenceCounts",
     "Observation",
     "ObservationMetadata",
     "ObservationStatus",

@@ -31,4 +31,6 @@ export interface GraphLine {
   color: string
   isActive: boolean
   status: TestStatus
+  // whether this is our estimate for blackbox generation, rather than what happened
+  isEstimate?: boolean
 }

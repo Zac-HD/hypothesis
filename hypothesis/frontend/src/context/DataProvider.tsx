@@ -10,7 +10,13 @@ import { getBackend, USE_PYODIDE } from "src/browser/backend"
 import { ProgressBar } from "src/components/ProgressBar"
 import { useNotification } from "src/context/NotificationProvider"
 import { NOT_PRESENT_STRING, PRESENT_STRING } from "src/tyche/Tyche"
-import { Failure, FatalFailure, Observation, Report } from "src/types/dashboard"
+import {
+  BlackboxCurve,
+  Failure,
+  FatalFailure,
+  Observation,
+  Report,
+} from "src/types/dashboard"
 import { Test } from "src/types/test"
 import { fuzzjsonReviver } from "src/utils/fuzzjson"
 
@@ -45,6 +51,7 @@ enum DashboardEventType {
   TEST_LOAD_FINISHED = 7,
   SET_FATAL_FAILURE = 8,
   REMOVE_CORPUS_OBSERVATIONS = 9,
+  SET_BLACKBOX = 10,
 }
 
 // keep in sync with websocket.py
@@ -103,6 +110,11 @@ type TestsAction =
       type: DashboardEventType.SET_FATAL_FAILURE
       nodeid: string
       fatal_failure: FatalFailure | null
+    }
+  | {
+      type: DashboardEventType.SET_BLACKBOX
+      nodeid: string
+      blackbox: BlackboxCurve | null
     }
 function prepareObservations(observations: Observation[]) {
   // compute uniqueness
@@ -261,6 +273,13 @@ function testsReducer(
       return newState
     }
 
+    case DashboardEventType.SET_BLACKBOX: {
+      const { nodeid, blackbox } = action
+      const test = getOrCreateTest(nodeid)
+      test.blackbox = blackbox
+      return newState
+    }
+
     default:
       throw new Error("non-exhaustive switch in testsReducer")
   }
@@ -363,6 +382,12 @@ export function DataProvider({ children }: DataProviderProps) {
                   stability: testData.stability,
                 })
               }
+
+              dispatch({
+                type: DashboardEventType.SET_BLACKBOX,
+                nodeid: nodeid,
+                blackbox: testData.blackbox ?? null,
+              })
 
               dispatch({
                 type: DashboardEventType.TEST_LOAD_FINISHED,
@@ -542,6 +567,15 @@ export function DataProvider({ children }: DataProviderProps) {
               type: DashboardEventType.SET_FATAL_FAILURE,
               nodeid: data.nodeid,
               fatal_failure: data.fatal_failure,
+            })
+            break
+          }
+
+          case DashboardEventType.SET_BLACKBOX: {
+            dispatch({
+              type: DashboardEventType.SET_BLACKBOX,
+              nodeid: data.nodeid,
+              blackbox: data.blackbox,
             })
             break
           }

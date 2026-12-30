@@ -29,20 +29,23 @@ export function DataLines({
     .y(d => viewportYScale(yValue(d)))
   return (
     <g style={{ pointerEvents: "auto" }}>
-      {lines.map(line => {
+      {lines.map((line, i) => {
         const pathData = lineGenerator(line.reports) || ""
 
         return (
           <path
-            key={`line-${line.url || "no-url"}`}
+            // lines for the same test share a url, if we show each worker separately
+            key={i}
             d={pathData}
             fill="none"
             stroke={line.color}
             className={`coverage-line ${line.isActive ? "coverage-line__selected" : ""} ${
-              line.status === TestStatus.FAILED ||
-              line.status === TestStatus.FAILED_FATALLY
-                ? "coverage-line__failing"
-                : ""
+              line.isEstimate
+                ? "coverage-line__estimate"
+                : line.status === TestStatus.FAILED ||
+                    line.status === TestStatus.FAILED_FATALLY
+                  ? "coverage-line__failing"
+                  : ""
             }`}
             style={{
               cursor: line.url ? "pointer" : "default",

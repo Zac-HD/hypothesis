@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from hypothesis import settings
 from hypothesis.database import ListenerEventT
+from hypothesis.extra.hypofuzz.blackbox import blackbox_curve
 from hypothesis.extra.hypofuzz.collection import CollectionResult, collect_tests
 from hypothesis.extra.hypofuzz.dashboard.models import (
     AddFailuresEvent,
@@ -24,6 +25,7 @@ from hypothesis.extra.hypofuzz.dashboard.models import (
     DashboardEventT,
     DashboardFailure,
     RemoveCorpusObservationsEvent,
+    SetBlackboxEvent,
     SetFailuresEvent,
     SetFatalFailureEvent,
     dashboard_failures,
@@ -118,6 +120,15 @@ def dashboard_event(db_event: DatabaseEvent) -> DashboardEventT | None:
                 worker_uuid=value.worker_uuid,
                 reports=[dashboard_report(value)],
                 stability=TESTS[value.nodeid].stability,
+            )
+        elif db_event.key is DatabaseEventKey.BLACKBOX:
+            if db_event.database_key not in TESTS_BY_KEY:
+                return None
+            test = TESTS_BY_KEY[db_event.database_key]
+            if not test.add_blackbox(value):
+                return None
+            event = SetBlackboxEvent(
+                nodeid=test.nodeid, blackbox=blackbox_curve(test.blackbox)
             )
         elif db_event.key in [
             DatabaseEventKey.FAILURE_SHRUNK_OBSERVATION,
@@ -311,6 +322,10 @@ def missed_events(database_key: bytes) -> list[DatabaseEvent]:
         if not test.has_report(report):
             add(DatabaseEventKey.REPORT, report)
 
+    for coverage in db.blackbox.fetch(database_key):
+        if coverage not in test.blackbox:
+            add(DatabaseEventKey.BLACKBOX, coverage)
+
     rolling = list(test.rolling_observations)
     # we only keep the latest of these
     oldest = min((o.run_start for o in rolling), default=0) if len(rolling) > 299 else 0
@@ -454,6 +469,8 @@ def load_initial_state(fuzz_target: FuzzTarget) -> None:
         failures=failures,
         fatal_failure=fatal_failure,
     )
+    for coverage in db.blackbox.fetch(key):
+        test.add_blackbox(coverage)
     TESTS[fuzz_target.nodeid] = test
     TESTS_BY_KEY[fuzz_target.database_key] = test
 

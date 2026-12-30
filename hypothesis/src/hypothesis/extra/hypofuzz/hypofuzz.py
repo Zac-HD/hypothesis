@@ -60,9 +60,11 @@ from hypothesis.extra.hypofuzz.bayes import (
     crowding,
     thompson_sample,
 )
+from hypothesis.extra.hypofuzz.blackbox import merge_comparable
 from hypothesis.extra.hypofuzz.collection import collect_tests
 from hypothesis.extra.hypofuzz.corpus import Choices
 from hypothesis.extra.hypofuzz.database import (
+    BlackboxCoverage,
     ChoicesT,
     DatabaseEvent,
     DatabaseEventKey,
@@ -124,6 +126,11 @@ REFRESH_INTERVAL = 60.0
 MAX_CLOCK_SKEW = 60.0
 # How long in seconds we keep the progress of workers which have stopped
 PROGRESS_EXPIRY = 24 * 60 * 60
+# Save our blackbox coverage once we've generated this many inputs from scratch, and
+# then each time that has grown by this factor. That's rare enough to be cheap, and
+# the dashboard can extrapolate over such a small difference.
+MIN_BLACKBOX_INPUTS = 10
+BLACKBOX_GROWTH = 1.1
 
 
 class HitShrinkTimeoutError(Exception):
@@ -291,6 +298,7 @@ class FuzzTarget:
         # When we'll shrink that, if nobody else does first. This is infinite while
         # someone is shrinking it.
         self.take_over_at: float | None = None
+        self._saved_blackbox: BlackboxCoverage | None = None
 
     def _fail_fatally(self, exception: BaseException) -> NoReturn:
         cause: BaseException | None = exception
@@ -510,6 +518,43 @@ class FuzzTarget:
                 self.save_report()
             else:
                 self._shrink_failures(result)
+
+        saved = self._saved_blackbox
+        if self.provider.blackbox.ninputs >= (
+            MIN_BLACKBOX_INPUTS if saved is None else saved.ninputs * BLACKBOX_GROWTH
+        ):
+            self.save_blackbox()
+
+    def save_blackbox(self) -> None:
+        """Save what we've covered with inputs from scratch, for the dashboard."""
+        previous = self._saved_blackbox
+        self._saved_blackbox = self.provider.blackbox.coverage(
+            worker_uuid=process_uuid(),
+            timestamp=wall_time(),
+            code_version=self.code_version,
+            environment=environment(),
+        )
+        # save before deleting, so that this is never missing
+        self.database.blackbox.save(self.database_key, self._saved_blackbox)
+        if previous is not None:
+            self.database.blackbox.delete(self.database_key, previous)
+
+    def merge_old_blackbox(self) -> None:
+        """Merge the blackbox coverage of workers which have stopped, so that the
+        database doesn't grow each time we start more. If we've changed the code
+        since then, it's no longer of any use."""
+        old = [
+            coverage
+            for coverage in self.database.blackbox.fetch(self.database_key)
+            if coverage.timestamp < wall_time() - PROGRESS_EXPIRY
+        ]
+        merged = merge_comparable(c for c in old if c.code_version == self.code_version)
+        for coverage in merged:
+            if coverage not in old:
+                self.database.blackbox.save(self.database_key, coverage)
+        for coverage in old:
+            if coverage not in merged:
+                self.database.blackbox.delete(self.database_key, coverage)
 
     def _shrink_failures(self, found: ConjectureResult) -> None:
         """Shrink each distinct failure, including any we find along the way,
@@ -1031,6 +1076,7 @@ class FuzzWorker:
             target.refresh()
             if len(self.targets) > 1:  # or we'd have nothing to do until then
                 self._schedule_take_over(target)
+            target.merge_old_blackbox()
             self._to_refresh.append((now + REFRESH_INTERVAL, target))
 
     def step(self, *, budget: float = math.inf) -> None:

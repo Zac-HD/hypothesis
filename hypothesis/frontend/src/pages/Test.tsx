@@ -16,6 +16,7 @@ import python from "highlight.js/lib/languages/python"
 import { useEffect, useRef, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { Collapsible } from "src/components/Collapsible"
+import { FuzzingAdvantage } from "src/components/FuzzingAdvantage"
 import { CoverageGraph } from "src/components/graph/CoverageGraph"
 import { StabilityPill } from "src/components/StabilityPill"
 import { Table } from "src/components/Table"
@@ -137,6 +138,7 @@ export function TestPage() {
         existing.fatal_failure,
         existing.reports_by_worker,
         existing.stability,
+        existing.blackbox,
       )
     : null
 
@@ -293,9 +295,11 @@ export function TestPage() {
           />
         </div>
       </div>
+      <FuzzingAdvantage tests={[test]} />
       <CoverageGraph
         tests={new Map([[nodeid, test]])}
         workerViewSetting="graph_worker_view_test"
+        showBlackboxEstimate
       />
       {test.normalFailures.map(failure => (
         <FailureCard failure={failure} />

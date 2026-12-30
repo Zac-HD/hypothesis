@@ -111,6 +111,22 @@ export interface WorkerIdentity {
   git_hash: string | null
 }
 
+export interface IncidenceSummary {
+  seen: number
+  once: number
+  twice: number
+}
+
+// what we expect to cover with inputs generated from scratch, going by those we have
+export interface BlackboxCurve {
+  ninputs: number
+  elapsed_time: number
+  behaviors: IncidenceSummary
+  fingerprints: IncidenceSummary
+  // [ninputs, behaviors, fingerprints]
+  points: [number, number, number][]
+}
+
 export class Report extends Dataclass<Report> {
   public status_counts_diff: StatusCounts | null
   public elapsed_time_diff: number | null

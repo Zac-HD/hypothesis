@@ -45,7 +45,7 @@ from hypothesis.internal.conjecture.choice import (
     choice_equal,
     choice_permitted,
 )
-from hypothesis.internal.conjecture.data import ConjectureData
+from hypothesis.internal.conjecture.data import ConjectureData, Status
 from hypothesis.internal.conjecture.mutators import randomize_span
 from hypothesis.internal.conjecture.provider_conformance import (
     choice_types_constraints,
@@ -860,3 +860,91 @@ def test_replayed_inputs_have_no_source():
     assert "event:10" in target.provider.corpus.behavior_counts
     for rate in target.provider.source_rates.values():
         assert rate.total_behaviors == rate.total_seconds == 0
+
+
+@pytest.mark.parametrize("source", list(InputSource))
+def test_blackbox_coverage_only_counts_blackbox_inputs(monkeypatch, source):
+    @given(st.integers(0, 1))
+    def f(n):
+        event(f"seen {n}")
+
+    target = fuzz_target(f)
+    provider = target.provider
+    # we first see everything in inputs from elsewhere, like another worker
+    for n in [0, 1]:
+        target._execute_once(target.new_conjecture_data(choices=[n]))
+        target.run_one()
+    corpus = provider.corpus
+    blackbox = provider.blackbox
+    assert {"event:seen 0", "event:seen 1"} <= corpus.behavior_counts.keys()
+    assert blackbox.ninputs == 0
+    assert not blackbox.behaviors
+
+    monkeypatch.setattr(provider, "_choose_source", Mock(return_value=source))
+    monkeypatch.setattr(corpus, "mutant", Mock(return_value=(1,)))
+    for _ in range(50):
+        target.run_one()
+    if source is InputSource.MUTATION:
+        assert blackbox.ninputs == blackbox.elapsed_time == 0
+        assert not blackbox.behaviors
+        assert not blackbox.fingerprints
+    else:
+        assert blackbox.ninputs == sum(blackbox.fingerprints.values()) == 50
+        assert 0 < blackbox.elapsed_time < provider.elapsed_time
+        # even though neither of these was new to us
+        assert blackbox.behaviors.keys() == corpus.behavior_counts.keys()
+        assert blackbox.fingerprints.keys() == corpus.fingerprints.keys()
+
+
+def test_blackbox_coverage_includes_the_first_inputs():
+    @given(st.just(0))
+    def f(n):
+        event("a")
+
+    target = fuzz_target(f)
+    blackbox = target.provider.blackbox
+    target.run_one()
+    # we don't know whether it's stable yet
+    assert (blackbox.ninputs, blackbox.fingerprints.total()) == (1, 0)
+    target.run_one()
+    # and re-executing it to find out isn't another input
+    assert (blackbox.ninputs, blackbox.fingerprints.total()) == (1, 1)
+
+
+def test_blackbox_coverage_excludes_invalid_inputs(monkeypatch):
+    is_valid = True
+
+    @given(st.integers())
+    def f(n):
+        assume(is_valid)
+
+    target = fuzz_target(f)
+    provider = target.provider
+    target._execute_once(target.new_conjecture_data(choices=[1]))
+    target.run_one()
+    # an invalid input might have the same fingerprint as a valid one
+    assert len(provider.corpus.fingerprints) == 1
+    is_valid = False
+    monkeypatch.setattr(
+        provider, "_choose_source", Mock(return_value=InputSource.BLACKBOX)
+    )
+    target.run_one()
+    assert provider.status_counts[Status.INVALID] == 1
+    assert provider.blackbox.ninputs == 1
+    assert not provider.blackbox.fingerprints
+
+
+def test_blackbox_coverage_excludes_unstable_inputs():
+    count = 0
+
+    @given(st.just(0))
+    def f(n):
+        nonlocal count
+        count += 1
+        event(str(count))
+
+    target = fuzz_target(f)
+    for _ in range(10):
+        target.run_one()
+    assert target.provider.blackbox.ninputs == 5
+    assert not target.provider.blackbox.behaviors

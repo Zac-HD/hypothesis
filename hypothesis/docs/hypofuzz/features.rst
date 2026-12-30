@@ -31,6 +31,34 @@ The HypoFuzz dashboard shows the current state of the fuzzing campaign overall, 
 to show more information.
 
 
+Is fuzzing worth it?
+~~~~~~~~~~~~~~~~~~~~
+
+The dashboard shows how much more efficient fuzzing is than only running Hypothesis for
+longer, for each test and overall: how long we've been fuzzing, and the least time that
+it would take to cover as many branches without coverage guidance.  The dotted line in
+the coverage graph for each test is our estimate of what we would have covered that way.
+
+HypoFuzz always generates some of its inputs from scratch, and counts what those cover
+separately from everything else.  We combine these counts from every
+worker, and treat testing as species discovery :cite:`STADS`: the number of branches that
+we've seen exactly once tells us how quickly we'd discover more.  That rate only ever
+falls, so assuming that it won't gives us the least time it could take.
+
+- We compare to Hypothesis without anything that HypoFuzz has found.  Hypothesis also
+  :ref:`replays the covering corpus <hypofuzz-replay>` if it uses the same database, so
+  fuzzing makes your usual test runs better too.
+- Expect little or no advantage at first, because there's not much to mutate until we have
+  a corpus, or for a test where every branch is easy to reach.
+- We only show this once we've generated 100 inputs from scratch for a test.
+- We can only combine the counts for the same version of your code, operating system, and
+  version of Python.  If there are several, we use whichever has the most inputs.
+- Time includes the overhead of measuring coverage, which Hypothesis doesn't have when
+  you run your tests normally.
+- The dotted line is less reliable if only a small share of inputs were from scratch, and
+  then more likely to be too low than too high.
+
+
 .. _hypofuzz-stability:
 
 Coverage stability

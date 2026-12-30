@@ -35,6 +35,7 @@ from hypothesis.database import (
     unshrunk_key,
 )
 from hypothesis.extra.hypofuzz.database.models import (
+    BlackboxCoverage,
     FailureState,
     FatalFailure,
     Observation,
@@ -58,6 +59,7 @@ corpus_key = covering_key(b"")
 failures_key = b".hypofuzz.failures"
 fatal_failure_key = b".hypofuzz.fatal_failure"
 progress_key = b".hypofuzz.progress"
+blackbox_key = b".hypofuzz.blackbox"
 
 
 def _encode(data: Any) -> bytes:
@@ -144,6 +146,7 @@ class DatabaseEventKey(Enum):
     FAILURE_FIXED = "failure_fixed"
     FAILURE_FATAL = "failure_fatal"
     PROGRESS = "progress"
+    BLACKBOX = "blackbox"
 
     ROLLING_OBSERVATION = "rolling_observation"
     CORPUS_OBSERVATION = "corpus_observation"
@@ -504,6 +507,25 @@ class ProgressEntry(DatabaseEntry):
         return [progress for progress in values if progress is not None]
 
 
+class BlackboxEntry(DatabaseEntry):
+    parse: Any = BlackboxCoverage.from_json
+    key = DatabaseEventKey.BLACKBOX
+
+    @staticmethod
+    def matches(full_key: bytes) -> bool:
+        return full_key.endswith(blackbox_key)
+
+    def save(self, key: bytes, coverage: BlackboxCoverage) -> None:
+        self.db.save(key + blackbox_key, _encode(coverage))
+
+    def delete(self, key: bytes, coverage: BlackboxCoverage) -> None:
+        self.db.delete(key + blackbox_key, _encode(coverage))
+
+    def fetch(self, key: bytes) -> list[BlackboxCoverage]:
+        values = map(BlackboxCoverage.from_json, self.db.fetch(key + blackbox_key))
+        return [coverage for coverage in values if coverage is not None]
+
+
 class WorkerIdentityEntry(DatabaseEntry):
     parse: Any = WorkerIdentity.from_json
     key = DatabaseEventKey.WORKER_IDENTITY
@@ -568,6 +590,7 @@ ALL_ENTRIES: list[type[DatabaseEntry]] = [
     FailureObservationUnshrunkEntry,
     FatalFailureEntry,
     ProgressEntry,
+    BlackboxEntry,
     WorkerIdentityEntry,
 ]
 
@@ -656,6 +679,7 @@ class HypofuzzDatabase:
         self.corpus_observations = CorpusObservationEntry(self)
         self.fatal_failures = FatalFailureEntry(self)
         self.progress = ProgressEntry(self)
+        self.blackbox = BlackboxEntry(self)
         self.worker_identities = WorkerIdentityEntry(self)
         self.worker_uuids = WorkerUUIDEntry(self)
 

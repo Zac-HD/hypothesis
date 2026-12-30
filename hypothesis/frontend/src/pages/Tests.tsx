@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { FuzzingAdvantage } from "src/components/FuzzingAdvantage"
 import { CoverageGraph, WorkerView } from "src/components/graph/CoverageGraph"
 import { TestTable } from "src/components/TestTable"
 import { useData } from "src/context/DataProvider"
@@ -9,6 +10,7 @@ export function TestsPage() {
 
   return (
     <div className="dashboard">
+      <FuzzingAdvantage tests={Array.from(tests.values())} />
       <CoverageGraph
         tests={tests}
         filterString={filterString}

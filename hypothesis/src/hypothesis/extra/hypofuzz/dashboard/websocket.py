@@ -15,6 +15,7 @@ from typing import Any
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from hypothesis.extra.hypofuzz.blackbox import blackbox_curve
 from hypothesis.extra.hypofuzz.dashboard import state
 from hypothesis.extra.hypofuzz.dashboard.models import (
     AddObservationsEvent,
@@ -24,6 +25,7 @@ from hypothesis.extra.hypofuzz.dashboard.models import (
     DashboardEventType,
     ObservationType,
     RemoveCorpusObservationsEvent,
+    SetBlackboxEvent,
     SetStatusEvent,
     TestLoadFinishedEvent,
     dashboard_failures,
@@ -108,6 +110,14 @@ class HypofuzzWebsocket:
         }
         await self.send_json(data)
 
+    async def send_blackbox(self, test: Test) -> None:
+        if test.blackbox:
+            await self.send_event(
+                SetBlackboxEvent(
+                    nodeid=test.nodeid, blackbox=blackbox_curve(test.blackbox)
+                )
+            )
+
     async def on_connect(self) -> None:
         pass
 
@@ -147,7 +157,7 @@ class OverviewWebsocket(HypofuzzWebsocket):
         )
         await self.send_event(event)
 
-        # then we send the reports for each test.
+        # then we send the reports and blackbox coverage for each test.
         for test in tests.copy().values():
             # limit for performance
             reports_by_worker = _sample_reports(test.reports_by_worker, soft_limit=1000)
@@ -159,6 +169,7 @@ class OverviewWebsocket(HypofuzzWebsocket):
                     stability=test.stability,
                 )
                 await self.send_event(report_event)
+            await self.send_blackbox(test)
 
             await broadcast_event(TestLoadFinishedEvent(nodeids=[test.nodeid]))
 
@@ -216,6 +227,8 @@ class TestWebsocket(HypofuzzWebsocket):
             )
             await self.send_event(report_event)
 
+        await self.send_blackbox(test)
+
         # then its observations.
         await self._send_observations("rolling", test.rolling_observations)
         # look this up only once we've sent the last one, since it might have changed
@@ -244,6 +257,7 @@ class TestWebsocket(HypofuzzWebsocket):
             DashboardEventType.ADD_FAILURES,
             DashboardEventType.SET_FAILURES,
             DashboardEventType.SET_FATAL_FAILURE,
+            DashboardEventType.SET_BLACKBOX,
             DashboardEventType.TEST_LOAD_FINISHED,
         ]:
             return

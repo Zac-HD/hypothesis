@@ -15,6 +15,7 @@ from itertools import chain, pairwise
 from typing import TypeVar
 
 from hypothesis.extra.hypofuzz.database import (
+    BlackboxCoverage,
     FailureState,
     FatalFailure,
     Observation,
@@ -42,6 +43,7 @@ class Test:
     failures: dict[str, tuple[FailureState, Observation]]
     fatal_failure: FatalFailure | None
     reports_by_worker: dict[str, list[ReportWithDiff]]
+    blackbox: list[BlackboxCoverage] = field(default_factory=list)
 
     linear_reports: list[ReportWithDiff] = field(init=False)
 
@@ -84,6 +86,20 @@ class Test:
     @property
     def all_corpus_observations(self) -> list[Observation]:
         return list(chain.from_iterable(self.corpus_observations.values()))
+
+    def add_blackbox(self, coverage: BlackboxCoverage) -> bool:
+        """Returns whether this told us anything new."""
+        workers = set(coverage.worker_uuids)
+        if any(
+            workers <= set(known.worker_uuids) and coverage.ninputs <= known.ninputs
+            for known in self.blackbox
+        ):
+            return False
+        self.blackbox = [
+            known for known in self.blackbox if not workers >= set(known.worker_uuids)
+        ]
+        self.blackbox.append(coverage)
+        return True
 
     @staticmethod
     def _linear_sort_key(r: ReportWithDiff) -> tuple[float, str]:

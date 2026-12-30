@@ -28,12 +28,14 @@ import { Axis } from "src/components/graph/Axis"
 import { DataLines } from "src/components/graph/DataLines"
 import { GraphLine, GraphReport } from "src/components/graph/types"
 import { Toggle } from "src/components/Toggle"
+import { Tooltip } from "src/components/Tooltip"
 import { useIsMobile } from "src/hooks/useIsMobile"
 import { useSetting } from "src/hooks/useSetting"
 import { Test } from "src/types/test"
 import { useTooltip } from "src/utils/tooltip"
 import { max, min, navigateOnClick, readableNodeid } from "src/utils/utils"
 
+import { blackboxEstimate } from "./blackbox"
 import { SampledPoint, sampleLinePoints } from "./quadtree"
 import { togetherReports } from "./together"
 import { identityZoomState, ZoomState, zoomToBox } from "./transform"
@@ -138,6 +140,26 @@ function graphLines(
   return lines
 }
 
+const ESTIMATE_COLOR = "#777"
+
+function estimateLines(
+  tests: Map<string, Test>,
+  lines: GraphLine[],
+  axis: "time" | "inputs",
+): GraphLine[] {
+  return lines.flatMap(line => {
+    const last = line.reports[line.reports.length - 1]
+    if (!last) return []
+    const reports = blackboxEstimate(
+      tests.get(line.nodeid)!,
+      axis,
+      axis === "time" ? last.linear_elapsed_time : last.linear_status_counts.sum(),
+    )
+    if (!reports) return []
+    return [{ ...line, reports, color: ESTIMATE_COLOR, isEstimate: true }]
+  })
+}
+
 // lifted from github's "blame" color scale for "time since now".
 //
 // including the commented-out colors makes the color a bit too extreme.
@@ -169,6 +191,7 @@ interface Props {
   workers_after?: number | null
   workerViews?: WorkerView[]
   workerViewSetting: string
+  showBlackboxEstimate?: boolean
 }
 
 function graphReports(test: Test, workers_after: number | null): GraphReport[] {
@@ -341,12 +364,14 @@ export function GraphComponent({
   workers_after = null,
   viewSetting,
   boxSelectEnabled,
+  showBlackboxEstimate = false,
 }: {
   tests: Map<string, Test>
   filterString?: string
   workers_after?: number | null
   viewSetting: WorkerView
   boxSelectEnabled: boolean
+  showBlackboxEstimate?: boolean
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const quadtreeRef = useRef<Quadtree<SampledPoint> | null>(null)
@@ -380,10 +405,12 @@ export function GraphComponent({
 
   // pretty sure this is a react compiler bug, because this useMemo is necessary to avoid graphLines
   // being called on every render.
-  const lines = useMemo(
-    () => graphLines(tests, viewSetting, workers_after, reportsColor),
-    [tests, viewSetting, workers_after],
-  )
+  const lines = useMemo(() => {
+    const lines = graphLines(tests, viewSetting, workers_after, reportsColor)
+    return showBlackboxEstimate
+      ? [...estimateLines(tests, lines, axisSettingX), ...lines]
+      : lines
+  }, [tests, viewSetting, workers_after, showBlackboxEstimate, axisSettingX])
   let filteredLines = lines
   if (filterString) {
     filteredLines = lines.filter(line =>
@@ -397,6 +424,7 @@ export function GraphComponent({
     if (
       hoveredState != null &&
       line.nodeid === hoveredState.line.nodeid &&
+      line.isEstimate === hoveredState.line.isEstimate &&
       (viewSetting === WorkerView.TOGETHER
         ? true
         : line.reports[0].worker_uuid === hoveredState?.line.reports[0].worker_uuid)
@@ -574,23 +602,26 @@ export function GraphComponent({
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <div style={{ fontWeight: 600, marginBottom: 2 }}>
                 {readableNodeid(closestReport.nodeid)}
+                {closestPoint.line.isEstimate && " (estimate without mutation)"}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <FontAwesomeIcon icon={faCodeBranch} />
-                  <span>{closestReport.behaviors.toLocaleString()}</span>
+                  <span>{Math.round(closestReport.behaviors).toLocaleString()}</span>
                 </span>
                 <span>/</span>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <FontAwesomeIcon icon={faFingerprint} />
-                  <span>{closestReport.fingerprints.toLocaleString()}</span>
+                  <span>{Math.round(closestReport.fingerprints).toLocaleString()}</span>
                 </span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <FontAwesomeIcon icon={faHashtag} />
                   <span>
-                    {closestReport.linear_status_counts.sum().toLocaleString()}
+                    {Math.round(
+                      closestReport.linear_status_counts.sum(),
+                    ).toLocaleString()}
                   </span>
                 </span>
                 <span>/</span>
@@ -734,12 +765,39 @@ function ColorLegend() {
   )
 }
 
+function EstimateLegend() {
+  return (
+    <div className="coverage-graph__estimate-legend">
+      <Tooltip
+        content={
+          <>
+            <svg width="24" height="4">
+              <line
+                x2="24"
+                y1="2"
+                y2="2"
+                stroke={ESTIMATE_COLOR}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeDasharray="1 5"
+              />
+            </svg>{" "}
+            Without mutation (estimate)
+          </>
+        }
+        tooltip="What we estimate the same effort would have covered if every input was generated from scratch, instead of also mutating earlier inputs"
+      />
+    </div>
+  )
+}
+
 export function CoverageGraph({
   tests,
   filterString = "",
   workers_after = null,
   workerViews = [WorkerView.TOGETHER, WorkerView.SEPARATE, WorkerView.LATEST],
   workerViewSetting,
+  showBlackboxEstimate = false,
 }: Props) {
   let [viewSetting, setWorkerView] = useSetting<WorkerView>(
     workerViewSetting,
@@ -761,6 +819,13 @@ export function CoverageGraph({
     viewSetting = WorkerView.TOGETHER
   }
 
+  // Each of the other views would need an estimate for each worker
+  showBlackboxEstimate &&= viewSetting === WorkerView.TOGETHER
+  const hasLegend =
+    viewSetting === WorkerView.SEPARATE ||
+    (showBlackboxEstimate &&
+      Array.from(tests.values()).some(test => blackboxEstimate(test, "inputs", 0)))
+
   return (
     <div className="card">
       <div className="card__header" style={{ marginBottom: "1rem" }}>
@@ -769,13 +834,13 @@ export function CoverageGraph({
       <div
         style={{
           display: "flex",
-          justifyContent:
-            viewSetting === WorkerView.SEPARATE ? "space-between" : "flex-end",
-          alignItems: viewSetting === WorkerView.SEPARATE ? "center" : "default",
+          justifyContent: hasLegend ? "space-between" : "flex-end",
+          alignItems: hasLegend ? "center" : "default",
           marginBottom: "1rem",
         }}
       >
-        {viewSetting === WorkerView.SEPARATE && <ColorLegend />}
+        {hasLegend &&
+          (viewSetting === WorkerView.SEPARATE ? <ColorLegend /> : <EstimateLegend />)}
         <div className="coverage-graph__controls">
           {/* dragging needs a mouse */}
           {!isMobile && (
@@ -829,6 +894,7 @@ export function CoverageGraph({
             boxSelectEnabled={boxSelectEnabled && !isMobile}
             workers_after={workers_after}
             filterString={filterString}
+            showBlackboxEstimate={showBlackboxEstimate}
           />
           {/* bottom left */}
           <div></div>
