@@ -10,6 +10,7 @@
 
 import ast
 import hashlib
+import importlib
 import inspect
 import re
 import subprocess
@@ -30,6 +31,7 @@ from hypothesis.internal.constants_ast import (
     TooManyConstants,
     _constants_file_str,
     _constants_from_source,
+    constants_from_imports,
     constants_from_module,
     is_local_module_file,
 )
@@ -423,3 +425,83 @@ def test_cache_file_is_written_via_a_temporary_file(tmp_path, monkeypatch):
     assert cached == Constants(integers={constant})
     assert len(temp_paths) == 1
     assert not Path(temp_paths[0]).exists()
+
+
+@pytest.fixture
+def make_package(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(tmp_path)
+    before = set(sys.modules)
+
+    def inner(sources):
+        for name, source in sources.items():
+            path = tmp_path / "constpkg" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(textwrap.dedent(source), encoding="utf-8")
+
+    yield inner
+    for name in set(sys.modules) - before:
+        if name.partition(".")[0] == "constpkg":
+            del sys.modules[name]
+
+
+@skipif_threading
+def test_constants_from_imports(make_package):
+    make_package(
+        {
+            "__init__.py": "x = 1000",
+            "root.py": """
+            import json
+            import constpkg.absolute
+            from . import sibling
+            from .sub.child import x
+            if True:
+                import constpkg.conditional
+            try:
+                import constpkg.attempted
+            except ImportError:
+                pass
+            def f():
+                import constpkg.function
+            x = 1001
+        """,
+            "absolute.py": "import constpkg.test_helper; x = 1002",
+            # we follow imports from test files, but don't use their constants
+            "test_helper.py": "import constpkg.indirect; x = 1003",
+            "indirect.py": "import constpkg.root; x = 1004",  # circular
+            "sibling.py": "x = 1005",
+            "sub/__init__.py": "x = 1006",
+            "sub/child.py": "x = 1007",
+            "conditional.py": "x = 2001",
+            "attempted.py": "x = 2002",
+            "function.py": "x = 2003",
+            "unrelated.py": "x = 2004",
+        }
+    )
+    root = importlib.import_module("constpkg.root")
+    expected = Constants(integers={1000, 1001, 1002, 1004, 1005, 1006, 1007})
+    assert constants_from_imports([root]) == expected
+
+    root.f()
+    importlib.import_module("constpkg.unrelated")
+    assert constants_from_imports([root]) == expected
+
+
+@skipif_threading
+@pytest.mark.skipif(sys.version_info[:2] < (3, 15), reason="lazy import syntax")
+def test_constants_from_imports_ignores_lazy_imports(make_package):
+    make_package(
+        {
+            "__init__.py": "x = 1000",
+            "root.py": "lazy import constpkg.other",
+            "other.py": "x = 2001",
+        }
+    )
+    root = importlib.import_module("constpkg.root")
+    importlib.import_module("constpkg.other")
+    assert constants_from_imports([root]) == Constants(integers={1000})
+
+
+def test_constants_from_imports_of_bad_module():
+    module = ModuleType("nonexistent")
+    module.__file__ = "/nonexistent/module.py"
+    assert constants_from_imports([module]) == Constants()

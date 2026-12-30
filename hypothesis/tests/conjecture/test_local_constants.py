@@ -22,7 +22,7 @@ from hypothesis.configuration import StorageDirectory
 from hypothesis.internal.conjecture import providers
 from hypothesis.internal.conjecture.choice import choice_equal
 from hypothesis.internal.conjecture.data import ConjectureData
-from hypothesis.internal.conjecture.providers import CONSTANTS_CACHE
+from hypothesis.internal.conjecture.providers import CONSTANTS_CACHE, HypothesisProvider
 from hypothesis.internal.constants_ast import Constants
 
 from tests.common.debug import find_any
@@ -34,10 +34,10 @@ from tests.common.utils import Why, xfail_on_crosshair
 @pytest.mark.parametrize("value", [2**20 - 50, 2**10 - 10, 129387123, -19827321, 0])
 def test_can_draw_local_constants_integers(monkeypatch, value):
     # _get_local_constants normally invalidates this cache for us, but we're
-    # monkeypatching it.
+    # bypassing it.
     CONSTANTS_CACHE.cache.clear()
     monkeypatch.setattr(
-        providers, "_get_local_constants", lambda: Constants(integers={value})
+        HypothesisProvider, "_local_constants", Constants(integers={value})
     )
     find_any(st.integers(), lambda v: choice_equal(v, value))
 
@@ -47,7 +47,7 @@ def test_can_draw_local_constants_integers(monkeypatch, value):
 def test_can_draw_local_constants_floats(monkeypatch, value):
     CONSTANTS_CACHE.cache.clear()
     monkeypatch.setattr(
-        providers, "_get_local_constants", lambda: Constants(floats={value})
+        HypothesisProvider, "_local_constants", Constants(floats={value})
     )
     find_any(st.floats(), lambda v: choice_equal(v, value))
 
@@ -56,7 +56,7 @@ def test_can_draw_local_constants_floats(monkeypatch, value):
 def test_can_draw_local_constants_bytes(monkeypatch, value):
     CONSTANTS_CACHE.cache.clear()
     monkeypatch.setattr(
-        providers, "_get_local_constants", lambda: Constants(bytes={value})
+        HypothesisProvider, "_local_constants", Constants(bytes={value})
     )
     find_any(st.binary(), lambda v: choice_equal(v, value))
 
@@ -65,7 +65,7 @@ def test_can_draw_local_constants_bytes(monkeypatch, value):
 def test_can_draw_local_constants_string(monkeypatch, value):
     CONSTANTS_CACHE.cache.clear()
     monkeypatch.setattr(
-        providers, "_get_local_constants", lambda: Constants(strings={value})
+        HypothesisProvider, "_local_constants", Constants(strings={value})
     )
     # we have a bunch of strings in GLOBAL_CONSTANTS, so it might take a while
     # to generate our local constant.
@@ -88,7 +88,7 @@ def test_can_draw_matches_for_local_patterns(monkeypatch, strategy, pattern):
     CONSTANTS_CACHE.cache.clear()
     pattern = re.compile(pattern)
     monkeypatch.setattr(
-        providers, "_get_local_constants", lambda: Constants(patterns={pattern})
+        HypothesisProvider, "_local_constants", Constants(patterns={pattern})
     )
     find_any(strategy, pattern.fullmatch, settings(max_examples=5_000))
 
@@ -108,9 +108,9 @@ def test_can_draw_matches_for_local_patterns(monkeypatch, strategy, pattern):
 def test_ignores_patterns_we_cannot_match(monkeypatch, recwarn, pattern):
     CONSTANTS_CACHE.cache.clear()
     monkeypatch.setattr(
-        providers,
-        "_get_local_constants",
-        lambda: Constants(patterns={re.compile(pattern)}),
+        HypothesisProvider,
+        "_local_constants",
+        Constants(patterns={re.compile(pattern)}),
     )
     random = Random(0)
     for _ in range(1000):
@@ -124,7 +124,7 @@ def test_mutates_matches_for_local_patterns_into_near_misses(monkeypatch):
     CONSTANTS_CACHE.cache.clear()
     pattern = re.compile(r"ORD-\d{4}-[A-F]{2}")
     monkeypatch.setattr(
-        providers, "_get_local_constants", lambda: Constants(patterns={pattern})
+        HypothesisProvider, "_local_constants", Constants(patterns={pattern})
     )
     find_any(
         st.text(),

@@ -291,6 +291,9 @@ def get_state_machine_test(
     run_state_machine.hypothesis.inner_test._hypothesis_internal_add_digest = (  # type: ignore[attr-defined]
         function_digest(state_machine_factory)
     )
+    run_state_machine.hypothesis.inner_test._hypothesis_internal_constants_source = (  # type: ignore[attr-defined]
+        state_machine_factory
+    )
     # Copy some attributes so @seed and @reproduce_failure "just work"
     run_state_machine._hypothesis_internal_use_seed = getattr(  # type: ignore[attr-defined]
         state_machine_factory, "_hypothesis_internal_use_seed", None

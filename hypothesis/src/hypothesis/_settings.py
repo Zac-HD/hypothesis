@@ -830,7 +830,12 @@ class settings(metaclass=settingsMeta):
         """
         If True, seed Hypothesis' random number generator using a hash of the test
         function, so that every run will test the same set of test cases until you
-        update Hypothesis, Python, or the test function.
+        update Hypothesis, Python, the test function, or local code imported by the
+        module which defines it.
+
+        That includes local code because we try constants from it in your tests. We
+        find these by following ``import`` statements at the top level of each module,
+        but not those inside a function, ``if``, ``try``, or other block.
 
         This allows you to `check for regressions and look for bugs
         <https://blog.nelhage.com/post/two-kinds-of-testing/>`__ using separate

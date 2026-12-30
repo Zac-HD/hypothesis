@@ -20,6 +20,7 @@ from contextlib import AbstractContextManager, contextmanager
 from functools import cached_property, lru_cache
 from random import Random
 from sys import float_info
+from types import ModuleType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -30,6 +31,7 @@ from typing import (
     TypedDict,
     TypeVar,
 )
+from weakref import WeakKeyDictionary
 
 from sortedcontainers import SortedSet
 
@@ -52,6 +54,7 @@ from hypothesis.internal.conjecture.junkdrawer import (
 from hypothesis.internal.conjecture.utils import Sampler
 from hypothesis.internal.constants_ast import (
     Constants,
+    constants_from_imports,
     constants_from_module,
     is_local_module_file,
 )
@@ -140,8 +143,9 @@ AVAILABLE_PROVIDERS: dict[str, str | type["PrimitiveProvider"]] = {
     "hypothesis-urandom": "hypothesis.internal.conjecture.providers.URandomProvider",
     "hypofuzz": "hypothesis.extra.hypofuzz.provider.HypofuzzProvider",
 }
-# cache the choice_permitted constants for a particular set of constraints.
-CacheKeyT: TypeAlias = tuple[ChoiceTypeT, tuple[Any, ...]]
+# cache the choice_permitted constants for a particular set of constraints, and the
+# modules in _PINNED_MODULES (if any).
+CacheKeyT: TypeAlias = tuple[frozenset[ModuleType] | None, ChoiceTypeT, tuple[Any, ...]]
 CacheValueT: TypeAlias = tuple[
     tuple["ConstantT", ...], tuple["ConstantT", ...], tuple[re.Pattern, ...]
 ]
@@ -315,13 +319,14 @@ GLOBAL_CONSTANTS = Constants(
     strings=SortedSet(_constant_strings),
 )
 
-_local_constants = Constants(
+_EMPTY_CONSTANTS = Constants(
     integers=SortedSet(),
     floats=SortedSet(key=float_to_int),
     bytes=SortedSet(),
     strings=SortedSet(),
     patterns=SortedSet(key=lambda p: repr(p.pattern)),
 )
+_local_constants = _EMPTY_CONSTANTS
 # Modules that we've already seen and processed for local constants. These are
 # are all modules, not necessarily local ones. This lets us quickly see which
 # modules are new without an expensive path.resolve() or is_local_module_file
@@ -398,6 +403,38 @@ def _get_local_constants() -> Constants:
         CONSTANTS_CACHE.cache.clear()
 
     return _local_constants
+
+
+# If the choices drawn from a Random must not depend on which modules happen to have
+# been imported, we only use local constants from the imports of these modules. We key
+# on the Random because it is shared by everything which draws choices for that test.
+_PINNED_MODULES: WeakKeyDictionary[Random, frozenset[ModuleType]] = WeakKeyDictionary()
+
+
+# Tests from the same module usually run consecutively, and there might be a lot of
+# constants for each, so keep this cache small.
+@lru_cache(16)
+def _get_imported_constants(modules: frozenset[ModuleType]) -> Constants:
+    if sys.platform == "emscripten":  # pragma: no cover
+        return _EMPTY_CONSTANTS  # see _get_local_constants
+    return _EMPTY_CONSTANTS | constants_from_imports(modules)
+
+
+def pin_local_constants(random: Random, *sources: object) -> None:
+    """
+    When drawing from ``random``, only use local constants from the modules imported
+    by those which define ``sources``, or a base class of them.
+    """
+    names = {
+        getattr(obj, "__module__", "")
+        for source in sources
+        for obj in (source.__mro__ if isinstance(source, type) else (source,))
+    }
+    modules = (sys.modules.get(name) for name in names)
+    pinned = frozenset(m for m in modules if isinstance(m, ModuleType))
+    _PINNED_MODULES[random] = pinned
+    # Fill the cache now, so that this time isn't attributed to a draw.
+    _get_imported_constants(pinned)
 
 
 @lru_cache(1024)
@@ -829,7 +866,13 @@ class HypothesisProvider(PrimitiveProvider):
     @cached_property
     def _local_constants(self):
         # defer computation of local constants until/if we need it
+        if self._pinned_modules is not None:
+            return _get_imported_constants(self._pinned_modules)
         return _get_local_constants()
+
+    @cached_property
+    def _pinned_modules(self):
+        return _PINNED_MODULES.get(self._random)
 
     def _maybe_draw_constant(
         self,
@@ -848,7 +891,11 @@ class HypothesisProvider(PrimitiveProvider):
         # note: this property access results in computation being done
         assert self._local_constants is not None
 
-        key = (choice_type, choice_constraints_key(choice_type, constraints))
+        key = (
+            self._pinned_modules,
+            choice_type,
+            choice_constraints_key(choice_type, constraints),
+        )
         if key not in CONSTANTS_CACHE:
             pattern_type = {"string": str, "bytes": bytes}.get(choice_type, ())
             CONSTANTS_CACHE[key] = (

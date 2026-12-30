@@ -14,11 +14,12 @@ import inspect
 import math
 import os
 import re
+import sys
 import tempfile
 from ast import Constant, Expr, NodeVisitor, UnaryOp, USub
-from collections.abc import Iterator, MutableSet, Sequence
+from collections.abc import Iterable, Iterator, MutableSet, Sequence
 from functools import lru_cache
-from importlib.util import decode_source
+from importlib.util import decode_source, resolve_name
 from itertools import chain
 from pathlib import Path
 from types import ModuleType
@@ -73,6 +74,13 @@ class Constants:
 
     def add(self, constant: ConstantT) -> None:
         self.set_for_type(type(constant)).add(constant)  # type: ignore
+
+    def update(self, other: "Constants") -> None:
+        self.integers |= other.integers
+        self.floats |= other.floats
+        self.bytes |= other.bytes
+        self.strings |= other.strings
+        self.patterns |= other.patterns
 
     def __contains__(self, constant: ConstantT) -> bool:
         return constant in self.set_for_type(type(constant))
@@ -297,7 +305,7 @@ def constants_from_module(module: ModuleType, *, limit: bool = True) -> Constant
 
 
 @lru_cache(4096)
-def is_local_module_file(path: str) -> bool:
+def _is_local_file(path: str) -> bool:
     from hypothesis.internal.scrutineer import ModuleLocation
 
     # The cheap string checks come first, so that we only pay for the path
@@ -306,13 +314,6 @@ def is_local_module_file(path: str) -> bool:
         # A path containing site-packages is extremely likely to be
         # ModuleLocation.SITE_PACKAGES. Skip the expensive path lookup here.
         "/site-packages/" not in path.replace("\\", "/")
-        # avoid collecting constants from test files
-        and not (
-            "test" in (p := Path(path)).parts
-            or "tests" in p.parts
-            or p.stem.startswith("test_")
-            or p.stem.endswith("_test")
-        )
         and ModuleLocation.from_path(path) is ModuleLocation.LOCAL
         # normally, hypothesis is a third-party library and is not returned
         # by local_modules. However, if it is installed as an editable package
@@ -320,3 +321,73 @@ def is_local_module_file(path: str) -> bool:
         # ignore here.
         and not is_hypothesis_file(path)
     )
+
+
+@lru_cache(4096)
+def is_local_module_file(path: str) -> bool:
+    p = Path(path)
+    return (
+        # avoid collecting constants from test files
+        not (
+            "test" in p.parts
+            or "tests" in p.parts
+            or p.stem.startswith("test_")
+            or p.stem.endswith("_test")
+        )
+        and _is_local_file(path)
+    )
+
+
+@lru_cache(4096)
+def _imported_names(module: ModuleType) -> frozenset[str]:
+    """
+    The names of modules which are certain to have been imported by ``module``,
+    and perhaps of other things that it imported from them.
+
+    We only look at unconditional top-level imports. Whether any other import has
+    run yet might depend on what else has happened in this process.
+    """
+    names: set[str] = set()
+    try:
+        source = Path(inspect.getsourcefile(module)).read_bytes()  # type: ignore
+        for node in ast.parse(source).body:
+            # Lazy imports (Python 3.15+) only run when the name is first used.
+            if getattr(node, "is_lazy", False):  # pragma: no cover
+                continue
+            if isinstance(node, ast.Import):
+                names.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                base = resolve_name(
+                    "." * node.level + (node.module or ""), module.__package__
+                )
+                names.add(base)
+                names.update(f"{base}.{alias.name}" for alias in node.names)
+    except Exception:
+        # As for constants_from_module, many things could go wrong here.
+        return frozenset()
+    return frozenset(names)
+
+
+def constants_from_imports(modules: Iterable[ModuleType]) -> Constants:
+    """
+    Collect constants from ``modules`` and each local module that they import,
+    directly or indirectly. Unlike looking through ``sys.modules``, this does not
+    depend on what else has been imported.
+    """
+    constants = Constants()
+    seen: set[ModuleType] = set()
+    stack: list[ModuleType | None] = list(modules)
+    while stack:
+        module = stack.pop()
+        if not isinstance(module, ModuleType) or module in seen:
+            continue
+        seen.add(module)
+        # importing a submodule also imports each of its parents
+        stack.append(sys.modules.get(module.__name__.rpartition(".")[0]))
+        path = getattr(module, "__file__", None)
+        if path is None or not _is_local_file(path):
+            continue
+        stack.extend(sys.modules.get(name) for name in _imported_names(module))
+        if is_local_module_file(path):
+            constants.update(constants_from_module(module))
+    return constants

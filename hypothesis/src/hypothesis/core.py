@@ -93,6 +93,7 @@ from hypothesis.internal.conjecture.junkdrawer import (
 from hypothesis.internal.conjecture.providers import (
     BytestringProvider,
     PrimitiveProvider,
+    pin_local_constants,
 )
 from hypothesis.internal.conjecture.shrinker import sort_key
 from hypothesis.internal.entropy import PRNGSession, deterministic_PRNG
@@ -732,7 +733,7 @@ def execute_explicit_examples(state, wrapped_test, arguments, kwargs, original_s
                     verbose_report(f)
 
 
-def get_random_for_wrapped_test(test, wrapped_test):
+def get_random_for_wrapped_test(test, wrapped_test, selfy):
     settings = wrapped_test._hypothesis_internal_use_settings
     wrapped_test._hypothesis_internal_use_generated_seed = None
 
@@ -747,7 +748,10 @@ def get_random_for_wrapped_test(test, wrapped_test):
                 HypothesisWarning,
                 stacklevel=3,
             )
-        return Random(int.from_bytes(function_digest(test), "big"))
+        random = Random(int.from_bytes(function_digest(test), "big"))
+        source = getattr(test, "_hypothesis_internal_constants_source", test)
+        pin_local_constants(random, source, type(selfy))
+        return random
 
     if global_force_seed is not None:
         return Random(global_force_seed)
@@ -2198,7 +2202,6 @@ def given(
                     )
 
                 settings = wrapped_test._hypothesis_internal_use_settings
-                random = get_random_for_wrapped_test(test, wrapped_test)
                 arguments, kwargs, stuff = process_arguments_to_given(
                     wrapped_test,
                     arguments,
@@ -2206,6 +2209,7 @@ def given(
                     given_kwargs,
                     new_signature.parameters,
                 )
+                random = get_random_for_wrapped_test(test, wrapped_test, stuff.selfy)
 
                 if (
                     inspect.iscoroutinefunction(test)
@@ -2449,10 +2453,10 @@ def given(
             settings = Settings(
                 parent=wrapped_test._hypothesis_internal_use_settings, deadline=None
             )
-            random = get_random_for_wrapped_test(test, wrapped_test)
             _args, _kwargs, stuff = process_arguments_to_given(
                 wrapped_test, (), {}, given_kwargs, new_signature.parameters
             )
+            random = get_random_for_wrapped_test(test, wrapped_test, stuff.selfy)
             assert not _args
             assert not _kwargs
             state = StateForActualGivenExecution(
@@ -2602,6 +2606,7 @@ def find(
         test = seed(random.getrandbits(64))(test)
 
     test._hypothesis_internal_database_key = database_key  # type: ignore
+    test.hypothesis.inner_test._hypothesis_internal_constants_source = condition  # type: ignore
 
     try:
         test()
