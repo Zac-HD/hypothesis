@@ -164,6 +164,8 @@ def test_curve_is_the_average_over_the_order_of_inputs():
         3,
         1,
     )
+    # a is in five of the inputs, b in two, and the others in one each
+    assert curve.behaviors.frequencies == [(1, 3), (2, 1), (5, 1)]
     random = Random(0)
     for n, behaviors, fingerprints in curve.points:
         samples = [random.sample(inputs, n) for _ in range(5000)]

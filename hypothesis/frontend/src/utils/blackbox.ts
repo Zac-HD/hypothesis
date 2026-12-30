@@ -29,45 +29,82 @@ export function extrapolate(
 }
 
 /**
+ * An upper limit, with 95% confidence, on how often we'd expect to see some set of rare
+ * things in as many inputs again, having seen them `hits` times. For the things we haven't
+ * seen yet we expect that to be `once`, how many we've seen exactly once (Good-Turing).
+ *
+ * For small counts this is the limit for a Poisson distribution, using Byar's
+ * approximation. For large counts it's from Esty 1983, "A normal limit law for a
+ * nonparametric estimator of the coverage of a random sample", which allows for the
+ * variance in how much is left to see.
+ */
+export function upperLimit(hits: number, twice: number): number {
+  const z = 1.645
+  const k = hits + 1
+  return Math.max(
+    k * (1 - 1 / (9 * k) + z / (3 * Math.sqrt(k))) ** 3,
+    hits + z * Math.sqrt(hits + 2 * twice),
+  )
+}
+
+/**
  * The least time in seconds we'd expect it to take to cover this many behaviors, if we
- * generated every input from scratch.
+ * generated every input from scratch, with 95% confidence.
  *
  * `extrapolate` can't tell us this, because it only estimates how many behaviors are
- * within reach, and fuzzing often finds more than that. But the rate at which we
- * discover behaviors can only fall, so it takes at least as long as it would at the
- * latest rate. We estimate that from how many behaviors we've seen exactly once, plus
- * one so that we don't exaggerate if that was luck.
+ * within reach, and fuzzing often finds more than that. Instead, note that to see `k`
+ * behaviors we have to see `k - j` which aren't among the `j` most common, for any `j`.
+ * That takes at least `k - j` hits on any of those, and we know how rare they are.
  */
 export function blackboxTimeToCover(curve: BlackboxCurve, behaviors: number): number {
-  const secondsPerInput = curve.elapsed_time / curve.ninputs
-  // the points are averages, so might never quite reach the total
-  const reached = curve.points.find(point => point[1] >= behaviors - 0.5)
-  if (reached) {
-    return reached[0] * secondsPerInput
+  const { seen, once, twice, frequencies } = curve.behaviors
+  let ninputs = 0
+  // how many behaviors aren't among the j most common, and how often we've seen them
+  let rarer = 0
+  let hits = once
+  const consider = () => {
+    const j = seen - rarer
+    if (j < behaviors) {
+      const limit = upperLimit(hits, twice)
+      ninputs = Math.max(ninputs, (curve.ninputs * (behaviors - j)) / limit)
+    }
   }
-  const missing = behaviors - curve.behaviors.seen
-  const inputsPerBehavior = curve.ninputs / (curve.behaviors.once + 1)
-  return (curve.ninputs + missing * inputsPerBehavior) * secondsPerInput
+  consider()
+  for (const [n, count] of frequencies) {
+    for (let i = 0; i < count; i++) {
+      rarer += 1
+      hits += n
+      consider()
+    }
+  }
+  return (ninputs * curve.elapsed_time) / curve.ninputs
+}
+
+/**
+ * How many seconds of fuzzing it took to cover as many behaviors as we have now. We don't
+ * count the time since then, or we'd seem to do worse the longer we spend confirming that
+ * there's little left to find.
+ */
+export function fuzzingTimeToCover(test: Test): number {
+  const index = test.linear_reports.findIndex(r => r.behaviors >= test.behaviors)
+  return index === -1 ? 0 : test.linear_elapsed_time(null)[index]
 }
 
 export interface Advantage {
-  // how many tests we have an estimate for, and the total time for only those
+  // how many tests we have an estimate for. The times are the totals for only those.
   ntests: number
   fuzzingTime: number
   // the least it would take to cover as much of each test without mutation
   blackboxTime: number
-  // whether we've covered anything which our inputs from scratch did not
-  coversMore: boolean
 }
 
 export function fuzzingAdvantage(tests: Test[]): Advantage | null {
-  const advantage = { ntests: 0, fuzzingTime: 0, blackboxTime: 0, coversMore: false }
+  const advantage = { ntests: 0, fuzzingTime: 0, blackboxTime: 0 }
   for (const test of tests) {
     if (!test.blackbox || test.blackbox.ninputs < MIN_BLACKBOX_INPUTS) continue
     advantage.ntests += 1
-    advantage.fuzzingTime += test.elapsed_time(null)
+    advantage.fuzzingTime += fuzzingTimeToCover(test)
     advantage.blackboxTime += blackboxTimeToCover(test.blackbox, test.behaviors)
-    advantage.coversMore ||= test.behaviors > test.blackbox.behaviors.seen
   }
   return advantage.fuzzingTime > 0 ? advantage : null
 }
@@ -86,7 +123,8 @@ export function formatRoughly(value: number): string {
 }
 
 export function formatDuration(seconds: number): string {
-  const [unit, size] = UNITS.find(([_, size]) => seconds >= size) ?? ["second", 1]
+  if (seconds < 1) return "less than a second"
+  const [unit, size] = UNITS.find(([_, size]) => seconds >= size)!
   const value = formatRoughly(seconds / size)
   return `${value} ${unit}${value === "1" ? "" : "s"}`
 }

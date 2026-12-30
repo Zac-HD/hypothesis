@@ -2,8 +2,9 @@ import { Tooltip } from "src/components/Tooltip"
 import { Test } from "src/types/test"
 import { formatDuration, formatRoughly, fuzzingAdvantage } from "src/utils/blackbox"
 
-// any less than this could just be noise
-const MIN_RATIO = 1.1
+// we only show this once we're confident that fuzzing is at least this much better
+const MIN_RATIO = 2
+const MIN_SECONDS = 1
 
 export function FuzzingAdvantage({ tests }: { tests: Test[] }) {
   const advantage = fuzzingAdvantage(tests)
@@ -11,39 +12,27 @@ export function FuzzingAdvantage({ tests }: { tests: Test[] }) {
     return null
   }
 
-  const { ntests, fuzzingTime, blackboxTime, coversMore } = advantage
+  const { ntests, fuzzingTime, blackboxTime } = advantage
   const ratio = blackboxTime / fuzzingTime
-  const fuzzed = `Fuzzed${ntests > 1 ? ` ${ntests.toLocaleString()} tests` : ""} for ${formatDuration(fuzzingTime)}.`
+  // and the times are only meaningful once they add up to something
+  if (ratio < MIN_RATIO || blackboxTime < MIN_SECONDS) {
+    return null
+  }
 
   return (
     <div className="card fuzzing-advantage">
-      {ratio >= MIN_RATIO ? (
-        <>
-          <div className="fuzzing-advantage__headline">
-            Fuzzing is at least {formatRoughly(ratio)}× more efficient.
-          </div>
-          {fuzzed} It would take{" "}
-          <Tooltip
-            content={`at least ${formatDuration(blackboxTime)}`}
-            tooltip="We always generate some inputs from scratch, and estimate this from how rarely those still find new branches"
-          />{" "}
-          to cover as many branches without coverage guidance.
-        </>
-      ) : coversMore ? (
-        <>
-          <div className="fuzzing-advantage__headline">
-            It’s too early to tell how much fuzzing helps.
-          </div>
-          {fuzzed} That covered more branches than our inputs without coverage guidance,
-          but we don’t yet know how long those would take to catch up.
-        </>
-      ) : (
-        <>
-          <div className="fuzzing-advantage__headline">Fuzzing isn’t ahead yet.</div>
-          {fuzzed} We’ve covered as many branches without coverage guidance. Fuzzing
-          helps most with branches that are hard to reach, and over longer runs.
-        </>
-      )}
+      <div className="fuzzing-advantage__headline">
+        Without coverage guidance, it would take at least {formatRoughly(ratio)}× as
+        long to cover as many branches.
+      </div>
+      Fuzzing took {formatDuration(fuzzingTime)}
+      {ntests > 1 && ` across ${ntests.toLocaleString()} tests`}. We’d expect generating
+      every input from scratch to take{" "}
+      <Tooltip
+        content={`at least ${formatDuration(blackboxTime)}`}
+        tooltip="With 95% confidence for each test, going by how rarely the inputs that we do generate from scratch cover each branch"
+      />
+      .
     </div>
   )
 }

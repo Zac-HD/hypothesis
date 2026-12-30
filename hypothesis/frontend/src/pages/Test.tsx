@@ -295,12 +295,12 @@ export function TestPage() {
           />
         </div>
       </div>
-      <FuzzingAdvantage tests={[test]} />
       <CoverageGraph
         tests={new Map([[nodeid, test]])}
         workerViewSetting="graph_worker_view_test"
         showBlackboxEstimate
       />
+      <FuzzingAdvantage tests={[test]} />
       {test.normalFailures.map(failure => (
         <FailureCard failure={failure} />
       ))}

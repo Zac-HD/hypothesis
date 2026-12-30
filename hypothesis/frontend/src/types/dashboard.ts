@@ -115,6 +115,8 @@ export interface IncidenceSummary {
   seen: number
   once: number
   twice: number
+  // [n, how many things were seen in exactly n inputs], from the rarest
+  frequencies: [number, number][]
 }
 
 // what we expect to cover with inputs generated from scratch, going by those we have

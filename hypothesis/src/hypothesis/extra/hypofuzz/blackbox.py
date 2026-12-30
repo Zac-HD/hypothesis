@@ -159,6 +159,8 @@ class IncidenceSummary:
     seen: float
     once: float
     twice: float
+    # (n, how many things were seen in exactly n inputs), from the rarest
+    frequencies: list[tuple[int, int]]
 
 
 @dataclass(frozen=True, slots=False)
@@ -201,6 +203,7 @@ def _summary(incidence: IncidenceCounts) -> IncidenceSummary:
         seen=len(incidence.counts) * scale,
         once=items[1] * scale,
         twice=items[2] * scale,
+        frequencies=[(n, k * scale) for n, k in sorted(items.items())],
     )
 
 

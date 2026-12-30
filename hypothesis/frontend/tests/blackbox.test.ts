@@ -14,11 +14,19 @@ import {
   extrapolate,
   formatDuration,
   fuzzingAdvantage,
+  fuzzingTimeToCover,
+  upperLimit,
 } from "src/utils/blackbox"
 import { expect, test } from "vitest"
 
 function summary(seen: number, once = 0, twice = 0): IncidenceSummary {
-  return { seen, once, twice }
+  const others = seen - once - twice
+  const frequencies: [number, number][] = [
+    [1, once],
+    [2, twice],
+    [100, others],
+  ]
+  return { seen, once, twice, frequencies }
 }
 
 // 200 inputs, at 50 per second
@@ -126,14 +134,96 @@ test("estimate covers exactly the length of the campaign", () => {
   expect(blackboxEstimate(t, "inputs", 150)).toHaveLength(3)
 })
 
+test("upperLimit", () => {
+  // the exact 95% limits of a Poisson distribution
+  for (const [hits, limit] of [
+    [0, 3.0],
+    [1, 4.74],
+    [2, 6.3],
+    [10, 16.96],
+  ]) {
+    expect(upperLimit(hits, 0)).toBeCloseTo(limit, 1)
+  }
+  // we're less certain if there are many that we might easily have seen only once
+  expect(upperLimit(100, 100)).toBeCloseTo(100 + 1.645 * 300 ** 0.5)
+})
+
 test("time to cover as many behaviors", () => {
-  expect(blackboxTimeToCover(CURVE, 10)).toBeCloseTo(2)
-  expect(blackboxTimeToCover(CURVE, 12)).toBeCloseTo(4)
-  // we'd discover at most (4 + 1) / 200 more behaviors with each input
-  expect(blackboxTimeToCover(CURVE, 15)).toBeCloseTo((200 + 3 * 40) / 50)
-  // even if we've no evidence that there are any more
+  // if fuzzing has found many more, they must all be things we haven't seen
+  expect(blackboxTimeToCover(CURVE, 1012)).toBeCloseTo((4 * 1000) / upperLimit(4, 2))
+  // or else some might be things which we've only seen rarely
+  expect(blackboxTimeToCover(CURVE, 12)).toBeCloseTo((4 * 6) / upperLimit(4 + 4 + 4, 2))
   const complete = { ...CURVE, behaviors: summary(12) }
-  expect(blackboxTimeToCover(complete, 13)).toBeCloseTo(400 / 50)
+  expect(blackboxTimeToCover(complete, 13)).toBeCloseTo(4 / 3, 1)
+  // it takes longer to cover more, and we're more confident with more evidence
+  const more = { ...CURVE, ninputs: 2000, elapsed_time: 40 }
+  let previous = 0
+  for (let k = 1; k < 20; k++) {
+    const time = blackboxTimeToCover(CURVE, k)
+    expect(time).toBeGreaterThan(previous)
+    expect(blackboxTimeToCover(more, k)).toBeGreaterThan(time)
+    previous = time
+  }
+})
+
+test("time to cover is at most the average for a known distribution", () => {
+  // one behavior in every input, and one in each thousand inputs, seen as often as we'd
+  // expect. The average time to see both is 1000 inputs.
+  for (const n of [1000, 10_000, 1_000_000]) {
+    const k = n / 1000
+    const behaviors: IncidenceSummary = {
+      seen: 2,
+      once: k === 1 ? 1 : 0,
+      twice: 0,
+      frequencies: [
+        [k, 1],
+        [n, 1],
+      ],
+    }
+    const time = blackboxTimeToCover(
+      { ...CURVE, ninputs: n, elapsed_time: n, behaviors },
+      2,
+    )
+    expect(time).toBeLessThan(1000)
+    expect(time).toBeGreaterThan(k >= 1000 ? 900 : 100)
+  }
+})
+
+test("fuzzing time doesn't count time since the last new behavior", () => {
+  const reports = [
+    [0, 0],
+    [2, 5],
+    [3, 9],
+    [100, 9],
+  ].map(
+    ([elapsed, behaviors]) =>
+      new Report(
+        elapsed,
+        elapsed,
+        new StatusCounts(),
+        behaviors,
+        0,
+        null,
+        Phase.GENERATE,
+        "a",
+      ),
+  )
+  const t = new Test(
+    "key",
+    "nodeid",
+    [],
+    [],
+    new Map(),
+    null,
+    new Map([["a", reports]]),
+    null,
+  )
+  expect(fuzzingTimeToCover(t)).toBe(3)
+  expect(
+    fuzzingTimeToCover(
+      new Test("key", "nodeid", [], [], new Map(), null, new Map(), null),
+    ),
+  ).toBe(0)
 })
 
 test("advantage is the total for tests with an estimate", () => {
@@ -141,15 +231,15 @@ test("advantage is the total for tests with an estimate", () => {
   const saturated = make_test(CURVE, { elapsed_time: 10, behaviors: 10 })
   const unknown = make_test(null, { elapsed_time: 100, behaviors: 50 })
   const advantage = fuzzingAdvantage([ahead, saturated, unknown])!
-  expect(advantage.coversMore).toBe(true)
-  expect(fuzzingAdvantage([saturated])!.coversMore).toBe(false)
   expect(advantage.ntests).toBe(2)
   expect(advantage.fuzzingTime).toBe(15)
-  expect(advantage.blackboxTime).toBeCloseTo((200 + 100 * 40) / 50 + 2)
+  expect(advantage.blackboxTime).toBeCloseTo(
+    blackboxTimeToCover(CURVE, 112) + blackboxTimeToCover(CURVE, 10),
+  )
 })
 
 test("formatDuration", () => {
-  expect(formatDuration(0.35)).toBe("0.3 seconds")
+  expect(formatDuration(0.35)).toBe("less than a second")
   expect(formatDuration(1)).toBe("1 second")
   expect(formatDuration(59.9)).toBe("59 seconds")
   expect(formatDuration(60)).toBe("1 minute")

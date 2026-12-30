@@ -34,23 +34,25 @@ to show more information.
 Is fuzzing worth it?
 ~~~~~~~~~~~~~~~~~~~~
 
-The dashboard shows how much more efficient fuzzing is than only running Hypothesis for
-longer, for each test and overall: how long we've been fuzzing, and the least time that
-it would take to cover as many branches without coverage guidance.  The dotted line in
-the coverage graph for each test is our estimate of what we would have covered that way.
+The dotted line in the coverage graph for each test is our estimate of what we would have
+covered without coverage guidance, by only running Hypothesis for longer.  Once we're
+confident that it would take at least twice as long to cover as many branches that way,
+we also show how much longer below the graph, for each test and overall.
 
 HypoFuzz always generates some of its inputs from scratch, and counts what those cover
-separately from everything else.  We combine these counts from every
-worker, and treat testing as species discovery :cite:`STADS`: the number of branches that
-we've seen exactly once tells us how quickly we'd discover more.  That rate only ever
-falls, so assuming that it won't gives us the least time it could take.
+separately from everything else.  We combine these counts from every worker, and treat
+testing as species discovery :cite:`STADS`.  The number of branches that we've seen exactly
+once tells us how quickly we'd discover more, and we know how rare the others are.  From
+those we work out the least time that we'd expect it to take, with 95% confidence for each
+test, and compare that to how long HypoFuzz took to cover as many branches.  We don't count
+any time since it last found one, so we become more confident the longer you run it.
 
 - We compare to Hypothesis without anything that HypoFuzz has found.  Hypothesis also
   :ref:`replays the covering corpus <hypofuzz-replay>` if it uses the same database, so
   fuzzing makes your usual test runs better too.
 - Expect little or no advantage at first, because there's not much to mutate until we have
   a corpus, or for a test where every branch is easy to reach.
-- We only show this once we've generated 100 inputs from scratch for a test.
+- We need at least 100 inputs from scratch for a test before we show either of these.
 - We can only combine the counts for the same version of your code, operating system, and
   version of Python.  If there are several, we use whichever has the most inputs.
 - Time includes the overhead of measuring coverage, which Hypothesis doesn't have when

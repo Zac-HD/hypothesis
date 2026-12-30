@@ -10,13 +10,13 @@ export function TestsPage() {
 
   return (
     <div className="dashboard">
-      <FuzzingAdvantage tests={Array.from(tests.values())} />
       <CoverageGraph
         tests={tests}
         filterString={filterString}
         workerViews={[WorkerView.TOGETHER, WorkerView.LATEST]}
         workerViewSetting="graph_worker_view_tests"
       />
+      <FuzzingAdvantage tests={Array.from(tests.values())} />
       <TestTable tests={tests} onFilterChange={setFilterString} />
     </div>
   )
