@@ -126,6 +126,9 @@ TOP_LABEL = calc_label_from_name("top")
 UNIQUE_COLLECTION_LABEL = calc_label_from_name(
     "a collection with a uniqueness constraint"
 )
+UNIQUE_COLLECTION_SUFFIX_LABEL = calc_label_from_name(
+    "part of an element which is exempt from the collection's uniqueness constraint"
+)
 MAX_DEPTH = 100
 
 threadlocal = ThreadLocal(global_test_counter=int)
@@ -495,34 +498,50 @@ class _label_indices(SpanProperty):
 class _mutator_groups(SpanProperty):
     def __init__(self, spans: "Spans") -> None:
         super().__init__(spans)
-        self.groups: dict[int, set[tuple[int, int]]] = defaultdict(set)
-        self._unique_stack: list[int] = []
+        # label -> {(start, end): the unique collection containing this span}
+        self.groups: dict[int, dict[tuple[int, int], int | None]] = defaultdict(dict)
+        # The outermost unique collection which we're inside, and how many deep.
+        self._collection: int | None = None
+        self._depth = 0
+        self._outer: dict[int, tuple[int | None, int]] = {}
         self._starts = spans.starts
         self._ends = spans.ends
 
     def start_span(self, i: int, label_index: int) -> None:
+        label = self.spans.labels[label_index]
+        if label == UNIQUE_COLLECTION_LABEL:
+            self._outer[i] = (self._collection, self._depth)
+            if self._depth == 0:
+                self._collection = i
+            self._depth += 1
+
         # TODO should we discard start == end cases? occurs for eg st.data()
         # which is conditionally or never drawn from. arguably swapping
         # nodes with the empty list is a useful mutation enabled by start == end?
-        #
-        # Skip spans inside a unique collection: duplicating one element of a
-        # unique collection over another is certain to fail the uniqueness
-        # filter and be discarded.  The collection's own span is still added,
-        # so duplicating a collection as a whole remains possible.
-        if not self._unique_stack:
-            self.groups[label_index].add((self._starts[i], self._ends[i]))
-        if self.spans.labels[label_index] == UNIQUE_COLLECTION_LABEL:
-            self._unique_stack.append(i)
+        self.groups[label_index].setdefault(
+            (self._starts[i], self._ends[i]), self._collection
+        )
+
+        if label == UNIQUE_COLLECTION_SUFFIX_LABEL:
+            self._outer[i] = (self._collection, self._depth)
+            self._depth -= 1
+            if self._depth == 0:
+                self._collection = None
 
     def stop_span(self, i: int, *, discarded: bool) -> None:
-        if self._unique_stack and self._unique_stack[-1] == i:
-            self._unique_stack.pop()
+        if i in self._outer:
+            self._collection, self._depth = self._outer.pop(i)
 
-    def finish(self) -> list[list[tuple[int, int]]]:
-        # Discard groups with only one span, since the mutator can't
-        # do anything useful with them.  We sort each group once here, rather
-        # than every time the mutator samples from it.
-        return [sorted(g) for g in self.groups.values() if len(g) >= 2]
+    def finish(self) -> list[list[tuple[int, int, int | None]]]:
+        # Discard groups without two spans that the mutator could pair up, since
+        # it can't do anything useful with them.  We sort each group once here,
+        # rather than every time the mutator samples from it.
+        return [
+            [(start, end, group[start, end]) for start, end in sorted(group)]
+            for group in self.groups.values()
+            if len(group) >= 2
+            and (len(set(group.values())) >= 2 or None in group.values())
+        ]
 
 
 class Spans:
@@ -575,7 +594,8 @@ class Spans:
         return _label_indices(self).run()
 
     @cached_property
-    def mutator_groups(self) -> list[list[tuple[int, int]]]:
+    def mutator_groups(self) -> list[list[tuple[int, int, int | None]]]:
+        """The ``(start, end, unique_collection)`` of spans with the same label."""
         return _mutator_groups(self).run()
 
     @property

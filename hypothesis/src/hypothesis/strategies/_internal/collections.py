@@ -26,7 +26,11 @@ from hypothesis.internal.conjecture.choice import (
     InvertResultT,
     ValueHole,
 )
-from hypothesis.internal.conjecture.data import UNIQUE_COLLECTION_LABEL, ConjectureData
+from hypothesis.internal.conjecture.data import (
+    UNIQUE_COLLECTION_LABEL,
+    UNIQUE_COLLECTION_SUFFIX_LABEL,
+    ConjectureData,
+)
 from hypothesis.internal.conjecture.engine import BUFFER_SIZE
 from hypothesis.internal.conjecture.junkdrawer import LazySequenceCopy, equal_values
 from hypothesis.internal.conjecture.utils import combine_labels
@@ -390,7 +394,11 @@ class UniqueListStrategy(ListStrategy[Ex]):
                         for key, seen in zip(self.keys, seen_sets, strict=True):
                             seen.add(key(value))
                         if self.tuple_suffixes is not None:
-                            value = (value, *data.draw(self.tuple_suffixes))
+                            data.start_span(UNIQUE_COLLECTION_SUFFIX_LABEL)
+                            try:
+                                value = (value, *data.draw(self.tuple_suffixes))
+                            finally:
+                                data.stop_span()
                         result.append(value)
         finally:
             data.stop_span()

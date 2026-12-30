@@ -82,3 +82,21 @@ def test_can_duplicate_between_unique_collections():
         st.tuples(unique_lists, unique_lists),
         lambda t: bool({x for x in t[0] if abs(x) > 2**40} & set(t[1])),
     )
+
+
+def test_can_duplicate_dictionary_values():
+    find_any(
+        st.dictionaries(st.integers(), st.integers(), max_size=3),
+        lambda d: len({v for v in d.values() if abs(v) > 2**40})
+        < sum(abs(v) > 2**40 for v in d.values()),
+    )
+
+
+def test_can_duplicate_keys_between_dictionaries():
+    dicts = st.dictionaries(st.integers(), st.integers())
+    find_any(
+        st.tuples(dicts, dicts),
+        lambda t: any(
+            abs(k) > 2**40 and t[0][k] != t[1][k] for k in t[0].keys() & t[1]
+        ),
+    )

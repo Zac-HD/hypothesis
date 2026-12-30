@@ -140,7 +140,11 @@ def test_flags_minimizes_bit_count():
     reason="takes ~10 mins; path tree is too large",
 )
 def test_flags_finds_all_bits_set():
-    assert find_any(st.sampled_from(LargeFlag), lambda f: f == ~LargeFlag(0))
+    assert find_any(
+        st.sampled_from(LargeFlag),
+        lambda f: f == ~LargeFlag(0),
+        settings(max_examples=10_000),
+    )
 
 
 def test_sample_unnamed_alias():

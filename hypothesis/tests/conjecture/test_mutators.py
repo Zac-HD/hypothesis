@@ -279,6 +279,47 @@ def test_duplicate_span_copies_one_span_over_another():
     assert ([3], [3]) in results
 
 
+def test_duplicate_span_copies_dictionary_values():
+    strategy = st.dictionaries(st.integers(), st.integers())
+    results = mutants(duplicate_span, strategy, (True, 1, 10, True, 2, 20, False))
+    assert {1: 10, 2: 10} in results
+    assert {1: 20, 2: 20} in results
+    # copying one key over the other would leave us with a new or missing item
+    assert all(len(d) == 2 for d in results)
+
+
+def test_duplicate_span_only_copies_unique_elements_between_collections():
+    unique = st.lists(st.integers(), unique=True)
+    choices = (True, 1, True, 2, False)
+    assert mutants(duplicate_span, unique, choices) == []
+
+    choices += (True, 3, True, 4, False)
+    results = mutants(duplicate_span, st.tuples(unique, unique), choices)
+    assert ([1, 2], [1, 4]) in results
+    assert ([3, 2], [3, 4]) in results
+
+
+def test_duplicate_span_does_not_copy_elements_which_are_already_there():
+    unique = st.lists(st.integers(), unique=True)
+    choices = (True, 1, True, 2, False, True, 1, True, 3, False)
+    _, data = run(st.tuples(unique, unique), choices)
+    mutated = {
+        duplicate_span(data.choices, data.spans, Random(seed)) for seed in range(300)
+    }
+    assert (True, 1, True, 2, False, True, 1, True, 2, False) in mutated
+    assert (True, 1, True, 1, False, True, 1, True, 3, False) not in mutated
+    assert (True, 1, True, 2, False, True, 1, True, 1, False) not in mutated
+
+
+def test_duplicate_span_skips_dictionary_values_inside_a_unique_element():
+    # where copying a value could make the outer elements equal
+    pairs = st.dictionaries(st.integers(), st.integers()).map(lambda d: (*d.items(),))
+    choices = (True, True, 1, 10, True, 2, 20, False, False)
+    results = mutants(duplicate_span, st.sets(pairs), choices)
+    assert {((1, 10), (2, 10))} not in results
+    assert {((1, 20), (2, 20))} not in results
+
+
 def test_duplicate_span_needs_two_spans_with_one_label():
     assert mutants(duplicate_span, st.integers(), (1,)) == []
 

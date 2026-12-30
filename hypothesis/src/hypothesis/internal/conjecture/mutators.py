@@ -41,11 +41,27 @@ def duplicate_span(choices: ChoicesT, spans: Spans, random: Random) -> ChoicesT 
     the same value at multiple different points in the test case.
     """
     groups = spans.mutator_groups
-    if not groups:
+    for group in random.sample(groups, len(groups)):
+        start, end, _ = random.choice(group)
+        replacement = choices[start:end]
+        # Copying an element into a unique collection which already contains it is
+        # certain to fail the uniqueness filter and be discarded, so we don't try.
+        containing = {
+            collection
+            for s, e, collection in group
+            if collection is not None and choices[s:e] == replacement
+        }
+        targets = [
+            (s, e)
+            for s, e, collection in group
+            if (s, e) != (start, end) and collection not in containing
+        ]
+        if targets:
+            break
+    else:
         return None
 
-    group = random.choice(groups)
-    (start1, end1), (start2, end2) = random.sample(group, 2)
+    (start1, end1), (start2, end2) = (start, end), random.choice(targets)
     if start1 > start2:
         (start1, end1), (start2, end2) = (start2, end2), (start1, end1)
 
@@ -119,8 +135,6 @@ def duplicate_span(choices: ChoicesT, spans: Spans, random: Random) -> ChoicesT 
         # case (1): duplicate the choices in start1:start2.
         return choices[:start2] + choices[start1:]
     else:
-        start, end = random.choice([(start1, end1), (start2, end2)])
-        replacement = choices[start:end]
         # We attempt to replace both the spans with
         # whichever choice we made. Note that this might end
         # up messing up and getting the span boundaries
