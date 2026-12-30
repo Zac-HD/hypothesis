@@ -602,7 +602,7 @@ export function GraphComponent({
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <div style={{ fontWeight: 600, marginBottom: 2 }}>
                 {readableNodeid(closestReport.nodeid)}
-                {closestPoint.line.isEstimate && " (estimate without mutation)"}
+                {closestPoint.line.isEstimate && " (estimate for random inputs alone)"}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -782,10 +782,10 @@ function EstimateLegend() {
                 strokeDasharray="1 5"
               />
             </svg>{" "}
-            Without mutation (estimate)
+            Random inputs alone (estimate)
           </>
         }
-        tooltip="What we estimate the same effort would have covered if every input was generated from scratch, instead of also mutating earlier inputs"
+        tooltip="What we estimate the same effort would have covered if every input was random, instead of also mutating earlier inputs"
       />
     </div>
   )

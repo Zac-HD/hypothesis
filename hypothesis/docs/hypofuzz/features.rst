@@ -31,34 +31,77 @@ The HypoFuzz dashboard shows the current state of the fuzzing campaign overall, 
 to show more information.
 
 
-Is fuzzing worth it?
-~~~~~~~~~~~~~~~~~~~~
+.. _hypofuzz-random-coverage:
 
-The dotted line in the coverage graph for each test is our estimate of what we would have
-covered without coverage guidance, by only running Hypothesis for longer.  Once we're
-confident that it would take at least twice as long to cover as many branches that way,
-we also show how much longer below the graph, for each test and overall.
+Coverage from random inputs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-HypoFuzz always generates some of its inputs from scratch, and counts what those cover
-separately from everything else.  We combine these counts from every worker, and treat
-testing as species discovery :cite:`STADS`.  The number of branches that we've seen exactly
-once tells us how quickly we'd discover more, and we know how rare the others are.  From
-those we work out the least time that we'd expect it to take, with 95% confidence for each
-test, and compare that to how long HypoFuzz took to cover as many branches.  We don't count
-any time since it last found one, so we become more confident the longer you run it.
+What do you gain by fuzzing, instead of only running Hypothesis for longer?  Hypothesis
+generates *random inputs*, each independent of the others.  HypoFuzz also *mutates* inputs
+which covered something new.  To show how much that helps, the dashboard has:
 
-- We compare to Hypothesis without anything that HypoFuzz has found.  Hypothesis also
-  :ref:`replays the covering corpus <hypofuzz-replay>` if it uses the same database, so
+- **A dotted line in the coverage graph** for each test.  This is our best estimate of what
+  random inputs alone would have covered with the same effort.
+- **A statement below the graph**, for each test and overall, such as "Random inputs alone
+  would take at least 5× as long to find similar coverage".  This is a cautious lower limit,
+  so the real advantage is probably larger.  We only show it if the limit is at least 2×.
+
+If there's no such statement, that doesn't mean that fuzzing isn't helping, only that we
+aren't confident of how much.  You might not have run it for long enough, or every branch
+might be easy to reach.
+
+"Similar coverage" means the same number of :doc:`behaviors <behavior>`, which are mostly
+branches, but not necessarily the same ones.  The graph shows *fingerprints* by default, which
+are distinct sets of behaviors, so switch it to behaviors to see the same comparison.  Random
+inputs are often good at finding new combinations of behaviors, even if they rarely find
+a new behavior.
+
+How we estimate this
+^^^^^^^^^^^^^^^^^^^^
+
+We don't have to run your tests without fuzzing to find out.  HypoFuzz always chooses to
+make some of its inputs at random, and counts how many of those had each behavior, even if a
+mutated input had it first.  Random inputs don't depend on what came before, so we can add up
+the counts from every worker, and treat testing as species discovery :cite:`STADS`: if few of
+the behaviors we've seen are rare, then there probably aren't many more to find.
+
+**The dotted line** is the average for as many random inputs as we have, and beyond that we
+extrapolate from how many behaviors we've seen in exactly one or two of them
+:cite:`ChaoExtrapolation`.
+
+**The statement below the graph** can't use the same estimate, because fuzzing often covers
+more than that expects random inputs to *ever* reach.  Instead, we work out the highest rate
+at which random inputs could be finding new behaviors, with 95% confidence
+:cite:`EstyCoverage`.  That rate can only fall, so they need at least as long as if it didn't.
+
+For example, suppose that 10,000 random inputs covered 100 branches, each of them many times.
+If more than about three new branches were due in the next 10,000 inputs, then we'd most
+likely have seen one of them by now.  So if fuzzing has covered 130 branches, we'd expect
+random inputs to need at least another 30 ÷ 3 × 10,000 = 100,000 inputs to catch up.
+
+Once random inputs have covered nearly as much as fuzzing, we apply the same reasoning to the
+rarest of the branches that they've covered.
+
+We convert this to time using the average time for each random input, and compare it to how
+long HypoFuzz took to reach its current number of behaviors.  We don't count the time since
+then, so our confidence usually grows as you keep fuzzing.  Overall figures compare the total
+of these times for every test which has an estimate.
+
+Limitations
+^^^^^^^^^^^
+
+- We need at least 100 random inputs for a test before we show either estimate.
+- We only add up counts for the same version of your code, operating system, and version of
+  Python.  If there are several, we use whichever has the most random inputs, so our
+  confidence starts again when you change your code.
+- The dotted line is less reliable if only a small share of inputs were random, and then
+  more likely to be too low than too high.
+- Both times include the overhead of measuring coverage, which Hypothesis doesn't have when
+  you run your tests normally.  If your test is very fast, random inputs might catch up
+  sooner than we say.
+- We compare to Hypothesis without anything that HypoFuzz has found.  If they share a
+  database then Hypothesis also :ref:`replays the covering corpus <hypofuzz-replay>`, so
   fuzzing makes your usual test runs better too.
-- Expect little or no advantage at first, because there's not much to mutate until we have
-  a corpus, or for a test where every branch is easy to reach.
-- We need at least 100 inputs from scratch for a test before we show either of these.
-- We can only combine the counts for the same version of your code, operating system, and
-  version of Python.  If there are several, we use whichever has the most inputs.
-- Time includes the overhead of measuring coverage, which Hypothesis doesn't have when
-  you run your tests normally.
-- The dotted line is less reliable if only a small share of inputs were from scratch, and
-  then more likely to be too low than too high.
 
 
 .. _hypofuzz-stability:

@@ -548,6 +548,16 @@ $mobile-breakpoint: 768px;
         color: #2c3e50;
         margin-bottom: 0.3rem;
     }
+
+    &__info {
+        color: #666;
+        font-size: 1rem;
+
+        .tooltip__text {
+            font-weight: normal;
+            font-size: 0.8rem;
+        }
+    }
 }
 
 .card {
